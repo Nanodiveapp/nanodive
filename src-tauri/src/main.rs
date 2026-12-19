@@ -24,6 +24,41 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, Wi
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Side of the window when the bar is collapsed to its round button.
+/// Stops the system voice if it is reading an answer.
+pub fn hush(state: &AppState) {
+    if let Some(mut child) = state.speech.lock().unwrap().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// Reads text aloud with the operating system's own voice: no key, no network.
+/// The text goes in on standard input, so nothing in it can act as a command.
+pub fn speak(state: &AppState, text: &str) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    hush(state);
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = Command::new("say");
+        c.args(["-f", "-"]);
+        c
+    } else if cfg!(target_os = "windows") {
+        let mut c = Command::new("powershell");
+        c.args(["-NoProfile", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([Console]::In.ReadToEnd())"]);
+        c
+    } else {
+        let mut c = Command::new("spd-say");
+        c.args(["-e", "-w"]);
+        c
+    };
+    let Ok(mut child) = command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return };
+    if let Some(mut stdin) = child.stdin.take() {
+        let short: String = text.chars().take(600).collect();
+        let _ = stdin.write_all(short.as_bytes());
+    }
+    *state.speech.lock().unwrap() = Some(child);
+}
+
 fn mini_side(cfg: &Config) -> f64 {
     cfg.ui.orb_size + 22.0
 }
@@ -43,6 +78,8 @@ pub struct AppState {
     pub remote_status: Mutex<Value>,
     /// Registered global shortcuts and what each one does.
     pub hotkeys: Mutex<Vec<(Shortcut, &'static str)>>,
+    /// The system voice reading an answer aloud, if one is speaking.
+    pub speech: Mutex<Option<std::process::Child>>,
 }
 
 // ---- macOS specifics -------------------------------------------------------
@@ -195,6 +232,7 @@ fn run_task(app: AppHandle, text: String) -> Result<(), String> {
 
 #[tauri::command]
 fn stop_task(state: State<AppState>) {
+    hush(&state);
     state.stop.store(true, Ordering::SeqCst);
     state.stop_signal.notify_waiters();
 }
@@ -622,6 +660,7 @@ fn main() {
                 remote_task: Mutex::new(None),
                 remote_status: Mutex::new(json!({"state": "off", "detail": ""})),
                 hotkeys: Mutex::new(Vec::new()),
+                speech: Mutex::new(None),
             });
 
             let handle = app.handle().clone();

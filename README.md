@@ -16,7 +16,7 @@ A 6 MB desktop AI agent that works with any model: Ollama and other local LLMs, 
 
 [**Download**](https://github.com/xindex2/nanodive/releases/latest) · [Website](https://nanodive.app) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
-<img src="docs/demo.gif" width="820" alt="The Nanodive bar taking a task, opening Calculator, typing the sum and reporting the answer">
+<img src="docs/demo.gif" width="820" alt="The Nanodive bar taking a task, working in Calculator and showing the answer on one line">
 
 </div>
 
@@ -33,7 +33,8 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 
 | | |
 |---|---|
-| **A small floating bar** | Press a shortcut anywhere, type or speak a task, and each step appears as it happens. Drag it, resize it, or fold it down to one round button. |
+| **A small, quiet bar** | Press a shortcut anywhere and type or speak a task. One line shows what Nanodive is doing, then the answer; the full list of steps opens only if you ask. Drag it, resize it, or fold it down to one round button. |
+| **Spoken replies** | Optional. The answer is read aloud with your computer's own voice: no key, no network. |
 | **20+ model providers** | Ollama, LM Studio, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks, Cerebras, Z.ai, Moonshot, Qwen, Hugging Face, LiteLLM, or any OpenAI-compatible endpoint. Model lists are read live from the provider. |
 | **Use the plan you already pay for** | With Codex CLI or Claude Code installed and signed in, Nanodive runs on your ChatGPT or Claude plan. No API key. |
 | **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |

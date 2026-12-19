@@ -102,6 +102,10 @@ pub struct UiCfg {
     pub pointer_style: String,
     pub pointer_color: String,
     pub pointer_size: f64,
+    /// List every step under the bar instead of one quiet status line.
+    pub show_steps: bool,
+    /// Read the final answer aloud with the system voice.
+    pub speak: bool,
 }
 
 impl Default for UiCfg {
@@ -113,6 +117,8 @@ impl Default for UiCfg {
             pointer_style: "ring".into(),
             pointer_color: "#38bdf8".into(),
             pointer_size: 40.0,
+            show_steps: false,
+            speak: false,
         }
     }
 }

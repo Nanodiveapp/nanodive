@@ -8,7 +8,7 @@ const pill = document.getElementById("pill");
 const pillText = document.getElementById("pill-text");
 const wave = Wave(document.getElementById("pill-wave"), 14);
 const appWindow = window.__TAURI__.window.getCurrentWindow();
-let ui = null, os = "", hideTimer = null, pillTimer = null;
+let ui = null, os = "", hideTimer = null, pillTimer = null, mini = false;
 // Where this window's top-left corner is on the screen, in points. The page's
 // own screenX/screenY are not reliable inside a webview on macOS.
 let origin = { x: 0, y: 0 };
@@ -23,15 +23,21 @@ async function load() {
   ptr.style.setProperty("--pc", ui.pointer_color);
   ptr.style.setProperty("--ps", ui.pointer_size + "px");
   ptr.innerHTML = ui.pointer_style === "arrow" ? ARROW : "";
-  if (!ui.hide_bubble) pill.hidden = true;
+  mini = state.config.bubble.mini;
+  if (!quiet()) pill.hidden = true;
   const [position, factor] = await Promise.all([appWindow.outerPosition(), appWindow.scaleFactor()]);
   origin = { x: position.x / factor, y: position.y / factor };
 }
 
-function say(text, listening, ms) {
-  if (!ui?.hide_bubble) return;
+// The pill speaks for Nanodive whenever the bar itself is not on screen:
+// hidden completely, or folded down to the round button.
+const quiet = () => !!ui && (ui.hide_bubble || mini);
+
+function say(text, listening, ms, kind) {
+  if (!quiet()) return;
   clearTimeout(pillTimer);
   pill.hidden = false;
+  pill.className = kind ? "answer " + kind : "";
   pill.classList.toggle("listening", !!listening);
   pillText.textContent = text;
   if (ms) pillTimer = setTimeout(() => (pill.hidden = true), ms);
@@ -61,9 +67,11 @@ listen("agent", ({ payload: ev }) => {
   if (ev.kind === "start") say("Starting…");
   else if (ev.kind === "status") say(ev.state === "looking" ? "Looking…" : "Thinking…");
   else if (ev.kind === "step") say(ev.label);
-  else if (ev.kind === "done") say(ev.message, false, 6000);
-  else if (ev.kind === "error") say(ev.message, false, 9000);
+  else if (ev.kind === "note") say(ev.message, false, 6000, "error");
+  else if (ev.kind === "done") say(ev.message, false, Math.min(14000, 5000 + ev.message.length * 60), "done");
+  else if (ev.kind === "error") say(ev.message, false, 10000, "error");
 });
 
+listen("bubble-mini", ({ payload }) => { mini = !!payload; if (!quiet()) pill.hidden = true; });
 listen("config", load);
 load();

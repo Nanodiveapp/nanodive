@@ -1,16 +1,21 @@
-// The floating bar: type or speak a task, watch the steps appear underneath.
+// The floating bar: type or speak a task. One quiet line shows what is
+// happening and then the answer; the full list of steps opens on request.
 // It can collapse to a single round button that records your voice.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const appWindow = window.__TAURI__.window.getCurrentWindow();
 
 const $ = (id) => document.getElementById(id);
-const shell = $("shell"), feed = $("feed"), q = $("q");
+const { emit } = window.__TAURI__.event;
+const shell = $("shell"), feed = $("feed"), q = $("q"), cap = $("caption");
 const IDLE_HINT = "Tell Nanodive what to do…";
-let busy = false, listening = false, statusCard = null;
-let mini = false, wasMini = false, backToMini = null, stepCount = 0;
-// With "hide the bar" on, the window only appears to show a result or a problem.
-let hiddenMode = false, hideAgain = null;
+let busy = false, listening = false;
+let mini = false, stepCount = 0;
+// The bar stays quiet: one line says what is happening, then the answer.
+// The full list of steps opens only when asked for.
+let showSteps = false, expanded = false, capTimer = null, stateTimer = null;
+// With "hide the bar" on, the window stays away; the pill on the overlay speaks instead.
+let hiddenMode = false;
 const waves = [Wave($("mini-wave"), 5), Wave($("bar-wave"), 18)];
 
 function el(tag, cls, text) {
@@ -26,52 +31,74 @@ function layout() {
   invoke("bubble_layout", { mini, height: shell.offsetHeight + 16 });
 }
 
+function render() {
+  feed.hidden = mini || !feed.childElementCount || !(showSteps || expanded);
+  cap.hidden = mini || !$("caption-text").textContent;
+  cap.classList.toggle("open", !feed.hidden);
+  $("caption-more").hidden = showSteps || stepCount === 0;
+  $("caption-more").title = feed.hidden ? "Show the steps" : "Hide the steps";
+  layout();
+}
+
 function setMini(on) {
-  clearTimeout(backToMini);
   mini = on;
   document.body.classList.toggle("mini", on);
   $("mini").hidden = !on;
   $("bar").hidden = on;
-  feed.hidden = on || !feed.childElementCount;
-  layout();
+  emit("bubble-mini", on);
+  render();
   if (!on) q.focus();
 }
 
-/// Opens the bar to show something, then folds it away again if it was folded before.
-function reveal(ms) {
-  if (hiddenMode) {
-    invoke("show_bubble");
-    clearTimeout(hideAgain);
-    if (ms) hideAgain = setTimeout(() => { if (!busy && !listening) invoke("hide_bubble"); }, ms);
-  }
-  if (!mini) return;
-  setMini(false);
-  wasMini = true;
-  if (ms) backToMini = setTimeout(() => { if (!busy && !listening && !shell.matches(":hover")) setMini(true); }, ms);
+/// Brings the bar on screen, for the rare thing that needs a click.
+function reveal() {
+  if (hiddenMode) invoke("show_bubble");
+  if (mini) setMini(false);
 }
 
-// ---- feed -------------------------------------------------------------------
+// ---- the status line and the round button's state ---------------------------
+
+/// kind: "working", "done" or "error". With ms, the line clears itself.
+function caption(text, kind, ms) {
+  clearTimeout(capTimer);
+  $("caption-text").textContent = text || "";
+  cap.className = kind || "";
+  render();
+  if (!text || !ms) return;
+  const clear = () => {
+    // Not while the pointer is on it or the steps are open: someone is reading.
+    if (shell.matches(":hover") || expanded) { capTimer = setTimeout(clear, 3000); return; }
+    if (!busy) clearAll();
+  };
+  capTimer = setTimeout(clear, ms);
+}
+
+/// state: "thinking", "acting", "done", "error" or "" for idle.
+function setState(state, ms) {
+  clearTimeout(stateTimer);
+  for (const name of ["thinking", "acting", "done", "error"]) shell.classList.toggle("state-" + name, name === state);
+  if (ms) stateTimer = setTimeout(() => setState(""), ms);
+}
+
+const readTime = (text) => Math.min(20000, 7000 + text.length * 60);
+
+// ---- the list of steps ------------------------------------------------------
 
 function add(node) {
-  feed.hidden = mini;
   feed.append(node);
+  render();
   feed.scrollTop = feed.scrollHeight;
   return node;
 }
 
-function clearFeed() {
+function clearAll() {
+  clearTimeout(capTimer);
   feed.replaceChildren();
   feed.classList.remove("all");
-  feed.hidden = true;
-  statusCard = null;
   stepCount = 0;
-}
-
-function setStatus(text) {
-  if (!text) { statusCard?.remove(); statusCard = null; return; }
-  if (!statusCard) statusCard = el("div", "card status");
-  statusCard.textContent = text;
-  add(statusCard);
+  expanded = false;
+  $("caption-text").textContent = "";
+  render();
 }
 
 function addStep(ev) {
@@ -109,9 +136,8 @@ function setBusy(on) {
 }
 
 function showError(message) {
-  setStatus("");
-  add(el("div", "card error", message));
-  reveal(9000);
+  setState("error", 4000);
+  caption(message, "error", 12000);
 }
 
 // ---- running tasks ----------------------------------------------------------
@@ -136,7 +162,7 @@ async function toggleMic() {
       shell.classList.add("listening");
       q.placeholder = "Listening… click the mic or press Enter when done";
     } catch (e) {
-      clearFeed();
+      clearAll();
       showError(String(e));
     }
     return;
@@ -144,12 +170,12 @@ async function toggleMic() {
   listening = false;
   shell.classList.remove("listening");
   q.placeholder = IDLE_HINT;
-  clearFeed();
+  clearAll();
   shell.classList.add("busy");
-  setStatus("Transcribing");
+  caption("Transcribing", "working");
   try {
     const text = await invoke("stop_listening");
-    setStatus("");
+    caption("");
     shell.classList.remove("busy");
     await submit(text);
   } catch (e) {
@@ -161,48 +187,52 @@ async function toggleMic() {
 async function needsSetup() {
   const state = await invoke("get_state");
   if (state.config.provider) return;
-  clearFeed();
+  clearAll();
   const card = el("div", "card", "Pick a model to get started. Local models (Ollama, LM Studio) and cloud providers both work.");
   const row = el("div", "row");
   const open = el("button", "btn primary", "Choose a model");
   open.addEventListener("click", () => invoke("open_settings"));
   row.append(open);
   card.append(row);
+  expanded = true;
   add(card);
-  reveal(0);
+  reveal();
 }
 
 listen("agent", ({ payload: ev }) => {
   switch (ev.kind) {
     case "start": {
-      clearTimeout(backToMini);
-      clearFeed();
+      clearAll();
       setBusy(true);
+      setState("thinking");
       const card = el("div", "card task", ev.task);
       if (ev.source === "remote") card.prepend(el("small", null, "From your phone"));
       add(card);
-      setStatus("Starting");
+      caption("Starting", "working");
       break;
     }
     case "status":
-      setStatus(ev.state === "looking" ? "Looking at the screen" : "Thinking");
+      setState("thinking");
+      caption(ev.state === "looking" ? "Looking at the screen" : "Thinking", "working");
       break;
     case "step":
-      setStatus("");
+      setState("acting");
       addStep(ev);
+      caption(ev.label, "working");
       break;
     case "note":
-      setStatus("");
       add(el("div", "card error", ev.message));
+      caption(ev.message, "error");
       break;
     case "done":
       setBusy(false);
-      setStatus("");
+      setState("done", 3000);
       add(el("div", "card done", ev.message));
-      reveal(9000);
+      caption(ev.message, "done", readTime(ev.message));
       break;
     case "error":
       setBusy(false);
+      add(el("div", "card error", ev.message));
       showError(ev.message);
       break;
   }
@@ -210,11 +240,11 @@ listen("agent", ({ payload: ev }) => {
 
 listen("remote", ({ payload }) => { $("live").hidden = payload.state !== "online"; });
 listen("config", async () => {
-  if (!busy && !feed.querySelector(".task")) clearFeed();
   const state = await invoke("get_state");
   hiddenMode = state.config.ui.hide_bubble;
+  showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
-  layout();
+  render();
   needsSetup();
 });
 listen("focus-input", () => { if (mini) setMini(false); q.focus(); });
@@ -230,14 +260,16 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (busy) invoke("stop_task");
   else if (listening) toggleMic();
-  else if (!feed.hidden) { clearFeed(); if (wasMini) setMini(true); }
+  else if (!cap.hidden || !feed.hidden) clearAll();
   else setMini(true);
 });
+$("caption-more").addEventListener("click", () => { expanded = feed.hidden; render(); });
+$("caption-close").addEventListener("click", () => { if (!busy) clearAll(); else { expanded = false; render(); } });
 $("mic").addEventListener("click", toggleMic);
 $("stop").addEventListener("click", () => invoke("stop_task"));
 $("gear").addEventListener("click", () => invoke("open_settings"));
-$("orb").addEventListener("click", () => { wasMini = false; setMini(true); });
-$("mini-open").addEventListener("click", () => { wasMini = false; setMini(false); });
+$("orb").addEventListener("click", () => setMini(true));
+$("mini-open").addEventListener("click", () => setMini(false));
 
 // The round button: a click talks, a drag moves the window.
 {
@@ -263,6 +295,7 @@ window.addEventListener("resize", rememberGeometry);
 invoke("remote_info").then((info) => { $("live").hidden = info.status.state !== "online"; });
 invoke("get_state").then((state) => {
   hiddenMode = state.config.ui.hide_bubble;
+  showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   setMini(state.config.bubble.mini);
   // During first-run setup the Settings window does the talking.

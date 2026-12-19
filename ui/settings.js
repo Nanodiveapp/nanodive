@@ -421,6 +421,8 @@ function renderLook() {
   $("ui-orb").value = ui.orb_size;
   $("ui-orb-label").textContent = `${ui.orb_size} points across`;
   $("ui-hide").checked = ui.hide_bubble;
+  $("ui-steps").checked = ui.show_steps;
+  $("ui-speak").checked = ui.speak;
   $("ui-ptr-color").value = ui.pointer_color;
   $("ui-ptr-size").value = ui.pointer_size;
   $("ui-ptr-label").textContent = `${ui.pointer_size} points`;
@@ -440,6 +442,8 @@ for (const [id, key, numeric] of [["ui-accent", "accent"], ["ui-orb", "orb_size"
     if (key.startsWith("pointer")) previewPointer();
   });
 }
+$("ui-steps").addEventListener("change", (e) => { S.config.ui.show_steps = e.target.checked; save(); });
+$("ui-speak").addEventListener("change", (e) => { S.config.ui.speak = e.target.checked; save(); });
 $("ui-hide").addEventListener("change", (e) => {
   S.config.ui.hide_bubble = e.target.checked;
   save();

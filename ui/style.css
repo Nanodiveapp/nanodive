@@ -44,6 +44,24 @@ body.bubble { background: transparent; overflow: hidden; padding: 8px; user-sele
 #steps-toggle:hover { color: var(--text); }
 #feed:not(.all) .step.old { display: none; }
 
+/* one quiet line under the bar: what is happening now, then the answer */
+#caption { display: flex; align-items: flex-start; gap: 6px; padding: 0 10px 10px 16px; font-size: 13px; line-height: 1.4; color: var(--muted); }
+#caption-text { flex: 1; min-width: 0; padding-top: 3px; user-select: text; -webkit-user-select: text; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+#caption.working #caption-text::after { content: "…"; animation: blink 1.2s steps(3) infinite; }
+#caption.done #caption-text { color: var(--text); }
+#caption.error #caption-text { color: #fecaca; }
+#caption button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); display: grid; place-items: center; }
+#caption button:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+#caption button svg { width: 13px; height: 13px; pointer-events: none; }
+#caption.open #caption-more svg { transform: rotate(180deg); }
+
+/* the round button tells you its state by colour and motion */
+.state-done .orb { background: radial-gradient(circle at 30% 30%, #6ee7b7, #059669); }
+.state-error .orb { background: radial-gradient(circle at 30% 30%, #fca5a5, #dc2626); animation: shake 0.4s ease-in-out 1; }
+.state-acting .orb { animation: glow 1s ease-in-out infinite; }
+@keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+@keyframes glow { 50% { box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.28); } }
+
 /* collapsed to the round button */
 body.mini { padding: 0; }
 body.mini #shell { background: none; border: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; overflow: visible; }
@@ -64,7 +82,7 @@ body.mini #shell { background: none; border: 0; box-shadow: none; backdrop-filte
 body.overlay { background: transparent; overflow: hidden; pointer-events: none; }
 #ptr {
   position: fixed; left: -200px; top: -200px; width: var(--ps, 40px); height: var(--ps, 40px); color: var(--pc, #38bdf8);
-  opacity: 0; transition: left 0.16s ease-out, top 0.16s ease-out, opacity 0.3s; transform: translate(-50%, -50%);
+  opacity: 0; transition: left 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), top 0.32s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s; transform: translate(-50%, -50%);
 }
 #ptr.show { opacity: 1; }
 #ptr.ring { border: 3px solid currentColor; border-radius: 50%; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 18px currentColor; }
@@ -82,6 +100,9 @@ body.overlay { background: transparent; overflow: hidden; pointer-events: none; 
   background: rgba(13, 18, 28, 0.92); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
   font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+#pill.answer { white-space: normal; border-radius: 18px; max-width: min(560px, 70vw); line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+#pill.done { border-color: rgba(52, 211, 153, 0.4); }
+#pill.error { border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
 #pill-wave { width: 56px; height: 20px; color: var(--bad); display: none; }
 #pill.listening #pill-wave { display: flex; }
 .orb.big::after { inset: -5px; border-width: 3px; }

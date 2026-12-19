@@ -174,11 +174,17 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
         return;
     }
     state.stop.store(false, Ordering::SeqCst);
+    crate::hush(&state);
     emit(&app, json!({"kind": "start", "task": task, "source": source}));
     let result = run_inner(&app, &task, source).await;
     state.running.store(false, Ordering::SeqCst);
     match result {
-        Ok(message) => emit(&app, json!({"kind": "done", "message": message})),
+        Ok(message) => {
+            if state.cfg.lock().unwrap().ui.speak {
+                crate::speak(&state, &message);
+            }
+            emit(&app, json!({"kind": "done", "message": message}))
+        }
         Err(message) => emit(&app, json!({"kind": "error", "message": message})),
     }
 }
