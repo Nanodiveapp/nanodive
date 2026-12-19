@@ -1,0 +1,55 @@
+[package]
+name = "nanodive"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "The tiny open-source alternative to OpenAI Skydive: a desktop AI agent that controls your computer by voice or text, with any model."
+repository = "https://github.com/xindex2/nanodive"
+homepage = "https://nanodive.app"
+keywords = ["skydive", "computer-use", "ai-agent", "desktop-automation", "tauri"]
+categories = ["gui"]
+rust-version = "1.80"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time", "sync", "fs", "io-util", "macros", "rt", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "rustls-tls"] }
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+xcap = { version = "0.10", default-features = false }
+enigo = "0.3"
+cpal = "0.15"
+getrandom = "0.2"
+whisper-rs = { version = "0.14", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+
+[features]
+default = ["local-stt"]
+# Local Whisper speech-to-text (builds whisper.cpp, needs cmake + a C++ compiler).
+local-stt = ["dep:whisper-rs"]
+
+# Image scaling and Whisper are far too slow unoptimized, so dev builds optimize too.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,651 @@
+// Settings window. Every change is saved straight away.
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+const $ = (id) => document.getElementById(id);
+const ICONS = ["openai", "anthropic", "gemini", "openrouter", "ollama", "mistral", "deepseek", "lmstudio", "huggingface"];
+const LIGHT = ["ollama", "huggingface"];
+// Providers that reuse another provider's logo.
+const ICON_FILE = { codex: "openai", claude: "anthropic" };
+const PLAN = { codex: "ChatGPT plan", claude: "Claude plan" };
+const groupOf = (p) => (p.local ? "local" : p.kind === "cli" ? "plan" : "cloud");
+let S = null;
+let saveTimer = null;
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 1400);
+}
+
+function msg(id, text, kind) {
+  const m = $(id);
+  m.textContent = text || "";
+  m.className = "msg" + (kind ? " " + kind : "");
+}
+
+async function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    const warnings = await invoke("save_config", { config: S.config });
+    showHotkeyWarnings(warnings);
+    toast(warnings.length ? "Saved, but a shortcut needs attention" : "Saved");
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 400);
+}
+
+// ---- tabs -------------------------------------------------------------------
+
+function showTab(name) {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x.dataset.tab === name));
+  document.querySelectorAll("main section").forEach((sec) => (sec.hidden = sec.id !== "tab-" + name));
+  if (name === "permissions") renderPermissions();
+  if (name === "remote") renderRemote();
+  if (name === "shortcuts") renderHotkeys();
+  if (name === "voice") renderVoice();
+  if (name === "look") renderLook();
+}
+
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+
+// ---- model providers --------------------------------------------------------
+
+function spec(id) { return S.providers.find((p) => p.id === id); }
+function saved(id) { return (S.config.providers[id] ??= { api_key: "", base_url: "", model: "" }); }
+function isReady(p) {
+  const s = S.config.providers[p.id];
+  if (p.kind === "cli") return S.config.provider === p.id;
+  if (p.needs_key) return !!s?.api_key;
+  return p.id === "custom" ? !!s?.base_url : !!s?.model;
+}
+
+function icon(p) {
+  const tile = el("span", "picon" + (LIGHT.includes(p.id) ? " light" : ""));
+  tile.style.setProperty("--c", p.color);
+  const file = ICON_FILE[p.id] || p.id;
+  if (ICONS.includes(file)) {
+    const glyph = el("i");
+    glyph.style.setProperty("--m", `url(icons/${file}.svg)`);
+    tile.append(glyph);
+  } else {
+    tile.textContent = p.name[0];
+  }
+  return tile;
+}
+
+function renderProviders() {
+  for (const group of ["local", "plan", "cloud"]) {
+    const grid = $("grid-" + group);
+    grid.replaceChildren();
+    for (const p of S.providers.filter((x) => groupOf(x) === group)) {
+      const card = el("button", "prov" + (S.config.provider === p.id ? " on" : ""));
+      const text = el("div");
+      text.append(el("div", "name", p.name), el("div", "tag", p.local ? "Free, private" : PLAN[p.id] || (p.needs_key ? "API key" : "Your endpoint")));
+      card.append(icon(p), text);
+      if (isReady(p)) card.append(el("span", "ready"));
+      card.addEventListener("click", () => selectProvider(p.id));
+      grid.append(card);
+    }
+  }
+}
+
+function selectProvider(id) {
+  S.config.provider = id;
+  saved(id);
+  save();
+  renderProviders();
+  renderProviderForm();
+  const p = spec(id);
+  if (p.kind === "cli") checkCli(id);
+  else loadModels(true);
+}
+
+// Says whether the command-line program is installed, or how to install it.
+async function checkCli(id) {
+  try {
+    const found = await invoke("cli_status", { provider: id });
+    if (id === S.config.provider) msg("p-msg", `Found ${found}. Press Test to check that it is signed in.`, "ok");
+  } catch (e) {
+    if (id === S.config.provider) msg("p-msg", String(e), "bad");
+  }
+}
+
+let modelList = [];
+let fetchTimer = null;
+
+// A provider is usable for listing once it has what it needs to answer.
+function canList(p) {
+  const st = saved(p.id);
+  if (p.kind === "cli") return false;
+  if (p.needs_key) return !!st.api_key;
+  return p.id === "custom" ? !!st.base_url : true;
+}
+
+function renderProviderForm() {
+  const p = spec(S.config.provider);
+  $("prov-form").hidden = !p;
+  if (!p) return;
+  const st = saved(p.id);
+  const cli = p.kind === "cli";
+  $("f-key").hidden = cli || (!p.needs_key && p.id !== "custom" && p.id !== "litellm");
+  $("p-base-label").textContent = cli ? "Program path" : "Base URL";
+  $("p-getkey").hidden = !p.key_url || !p.needs_key;
+  $("p-key").value = st.api_key;
+  $("p-key").placeholder = p.needs_key ? `Paste your ${p.name} key` : "Optional";
+  $("p-base").value = st.base_url;
+  $("p-base").placeholder = cli ? "Found automatically. Only fill this in if it is not." : p.base_url || "https://your-server/v1";
+  $("p-model").placeholder = cli ? "Optional. Leave empty for the program's default." : "Search or type a model id";
+  $("p-model").value = st.model || p.default_model;
+  $("p-refresh").hidden = cli;
+  $("f-pull").hidden = p.id !== "ollama";
+  $("pull-bar").hidden = true;
+  modelList = [];
+  showModelFields();
+  msg("p-msg", p.local ? `Start ${p.name} first. Choose a model that accepts images.` : cli ? `Uses your ${PLAN[p.id]} through ${p.name}, with no API key. Each step is a little slower than a direct API.` : p.needs_key && !st.api_key ? "Add your API key and the models will load by themselves." : "");
+}
+
+// The model field and list stay out of the way until there is a key to list models with.
+function showModelFields() {
+  const p = spec(S.config.provider);
+  const ready = p.kind === "cli" || canList(p);
+  $("f-model").hidden = !ready;
+  $("f-base").hidden = p.needs_key && !ready;
+  renderModelList();
+}
+
+function renderModelList() {
+  const box = $("p-model-list");
+  const p = spec(S.config.provider);
+  const typed = $("p-model").value.trim().toLowerCase();
+  const current = saved(p.id).model;
+  // Typing filters; an exact match means a model is chosen, so show everything again.
+  const shown = modelList.filter((m) => !typed || typed === current.toLowerCase() || m.toLowerCase().includes(typed));
+  box.hidden = $("f-model").hidden || !shown.length;
+  box.replaceChildren(
+    ...shown.slice(0, 400).map((m) => {
+      const row = el("button", m === current ? "on" : "", m);
+      row.addEventListener("click", () => {
+        saved(p.id).model = m;
+        $("p-model").value = m;
+        save();
+        renderProviders();
+        renderModelList();
+      });
+      return row;
+    })
+  );
+}
+
+async function loadModels(quiet) {
+  const id = S.config.provider;
+  if (!canList(spec(id))) return;
+  if (!quiet) msg("p-msg", "Loading models…");
+  try {
+    const list = await invoke("list_models", { provider: id, settings: saved(id) });
+    if (id !== S.config.provider) return;
+    modelList = list;
+    renderModelList();
+    msg("p-msg", list.length ? `${list.length} models. Pick one below, then press Test.` : "No models found.", list.length ? "ok" : "bad");
+  } catch (e) {
+    if (id !== S.config.provider) return;
+    modelList = [];
+    renderModelList();
+    msg("p-msg", String(e), "bad");
+  }
+}
+
+for (const [inputId, key] of [["p-key", "api_key"], ["p-base", "base_url"], ["p-model", "model"]]) {
+  $(inputId).addEventListener("input", (e) => {
+    saved(S.config.provider)[key] = e.target.value.trim();
+    save();
+    if (key === "model") return renderModelList();
+    renderProviders();
+    showModelFields();
+    // A new key or address: fetch the list once typing pauses.
+    clearTimeout(fetchTimer);
+    fetchTimer = setTimeout(async () => { await saveNow(); loadModels(false); }, 800);
+  });
+}
+$("p-refresh").addEventListener("click", () => loadModels(false));
+$("p-getkey").addEventListener("click", () => invoke("open_external", { url: spec(S.config.provider).key_url }));
+$("p-test").addEventListener("click", async () => {
+  await saveNow();
+  msg("p-msg", "Testing…");
+  try {
+    msg("p-msg", await invoke("test_provider", { provider: S.config.provider }), "ok");
+  } catch (e) {
+    msg("p-msg", String(e), "bad");
+  }
+});
+$("p-pull-go").addEventListener("click", async () => {
+  const name = $("p-pull").value.trim();
+  $("pull-bar").hidden = false;
+  msg("p-msg", "Starting download…");
+  try {
+    await invoke("ollama_pull", { name });
+    msg("p-msg", `${name} is ready.`, "ok");
+    saved("ollama").model = name;
+    $("p-model").value = name;
+    save();
+    loadModels(true);
+  } catch (e) {
+    msg("p-msg", String(e), "bad");
+  }
+  $("pull-bar").hidden = true;
+});
+
+// ---- voice ------------------------------------------------------------------
+
+async function renderVoice() {
+  const stt = S.config.stt;
+  if (!S.local_stt && stt.mode === "local") stt.mode = "api";
+  document.querySelectorAll("#stt-mode button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.v === stt.mode);
+    if (b.dataset.v === "local") b.hidden = !S.local_stt;
+  });
+  $("stt-local").hidden = stt.mode !== "local";
+  $("stt-api").hidden = stt.mode !== "api";
+  $("stt-common").hidden = stt.mode === "off";
+  $("stt-lang").value = stt.language === "auto" ? "" : stt.language;
+  $("stt-model").value = stt.api_model;
+  $("stt-prov").replaceChildren(
+    ...S.providers.filter((p) => p.kind === "openai").map((p) => Object.assign(el("option", null, p.name), { value: p.id, selected: p.id === stt.api_provider }))
+  );
+  const mics = await invoke("list_mics");
+  $("stt-mic").replaceChildren(
+    Object.assign(el("option", null, "System default"), { value: "" }),
+    ...mics.map((name) => Object.assign(el("option", null, name), { value: name, selected: name === stt.mic }))
+  );
+  if (stt.mode === "local") renderWhisper();
+}
+
+async function renderWhisper() {
+  const list = await invoke("whisper_models");
+  const box = $("whisper-list");
+  box.replaceChildren();
+  for (const m of list) {
+    const row = el("div", "rowline");
+    row.dataset.id = m.id;
+    const info = el("div", "grow");
+    info.append(el("div", "title", m.label), el("div", "sub", `${m.size_mb} MB`));
+    const bar = el("div", "bar");
+    bar.append(el("div"));
+    bar.hidden = true;
+    info.append(bar);
+    row.append(info);
+    if (m.installed) {
+      const active = S.config.stt.local_model === m.id;
+      const use = el("button", "btn" + (active ? " primary" : ""), active ? "In use" : "Use");
+      use.addEventListener("click", () => { S.config.stt.local_model = m.id; save(); renderWhisper(); });
+      const del = el("button", "btn ghost", "Remove");
+      del.addEventListener("click", async () => { await invoke("delete_whisper", { id: m.id }); renderWhisper(); });
+      row.append(use, del);
+    } else {
+      const get = el("button", "btn", "Download");
+      get.addEventListener("click", async () => {
+        get.disabled = true;
+        get.textContent = "Downloading…";
+        bar.hidden = false;
+        try {
+          await invoke("download_whisper", { id: m.id });
+          S.config.stt.local_model = m.id;
+          save();
+        } catch (e) {
+          toast(String(e));
+        }
+        renderWhisper();
+      });
+      row.append(get);
+    }
+    box.append(row);
+  }
+}
+
+document.querySelectorAll("#stt-mode button").forEach((b) =>
+  b.addEventListener("click", () => { S.config.stt.mode = b.dataset.v; save(); renderVoice(); })
+);
+$("stt-lang").addEventListener("input", (e) => { S.config.stt.language = e.target.value.trim().toLowerCase() || "auto"; save(); });
+$("stt-model").addEventListener("input", (e) => { S.config.stt.api_model = e.target.value.trim(); save(); });
+$("stt-prov").addEventListener("change", (e) => { S.config.stt.api_provider = e.target.value; save(); });
+$("stt-mic").addEventListener("change", (e) => { S.config.stt.mic = e.target.value; save(); });
+const micWave = Wave($("mic-wave"), 28);
+listen("mic-level", ({ payload: level }) => (level < 0 ? micWave.reset() : micWave.push(level)));
+$("mic-test").addEventListener("click", async () => {
+  const out = $("mic-out"), btn = $("mic-test");
+  await saveNow();
+  try {
+    await invoke("start_listening");
+    btn.disabled = true;
+    out.textContent = "Listening… say something";
+    await new Promise((r) => setTimeout(r, 4000));
+    out.textContent = "Transcribing…";
+    out.textContent = "Heard: " + (await invoke("stop_listening"));
+  } catch (e) {
+    out.textContent = String(e);
+  }
+  btn.disabled = false;
+});
+
+listen("download", ({ payload: d }) => {
+  const pct = d.total ? Math.round((d.done / d.total) * 100) : 0;
+  if (d.kind === "whisper") {
+    const fill = document.querySelector(`#whisper-list [data-id="${d.id}"] .bar > div`);
+    if (fill) fill.style.width = pct + "%";
+  } else {
+    $("pull-bar").firstElementChild.style.width = pct + "%";
+    msg("p-msg", d.total ? `${d.status} ${pct}%` : d.status);
+  }
+});
+
+// ---- mobile control ---------------------------------------------------------
+
+const REMOTE_TEXT = {
+  off: "Off",
+  signed_out: "Sign in to turn it on",
+  connecting: "Connecting…",
+  online: "On. This computer can be reached from your account.",
+  offline: "Can't connect",
+};
+
+function showRemoteStatus(status) {
+  const detail = status.detail ? ` · ${status.detail}` : "";
+  $("remote-state").textContent = (REMOTE_TEXT[status.state] || status.state) + detail;
+}
+
+async function renderRemote() {
+  const info = await invoke("remote_info");
+  $("acct-out").hidden = info.signed_in;
+  $("acct-in-panel").hidden = !info.signed_in;
+  $("remote-server").value = S.config.remote.server;
+  $("remote-on").checked = S.config.remote.enabled;
+  $("acct-who").textContent = info.email;
+  $("acct-plan").textContent = info.plan ? `Plan: ${info.plan}` : "Signed in";
+  $("remote-url").textContent = `${info.site}/app`;
+  showRemoteStatus(info.status);
+}
+
+async function refreshConfig() {
+  S.config = (await invoke("get_state")).config;
+}
+
+$("acct-in").addEventListener("click", async () => {
+  await saveNow();
+  msg("acct-msg", "Signing in…");
+  try {
+    await invoke("account_sign_in", { email: $("acct-email").value, password: $("acct-pass").value });
+    $("acct-pass").value = "";
+    msg("acct-msg", "");
+    await refreshConfig();
+    renderRemote();
+  } catch (e) {
+    msg("acct-msg", String(e), "bad");
+  }
+});
+$("acct-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") $("acct-in").click(); });
+$("acct-out-btn").addEventListener("click", async () => { await invoke("account_sign_out"); await refreshConfig(); renderRemote(); });
+document.querySelectorAll("[data-site]").forEach((link) => link.addEventListener("click", () => invoke("open_site", { page: link.dataset.site }).catch((e) => toast(String(e)))));
+$("remote-on").addEventListener("change", async (e) => { S.config.remote.enabled = e.target.checked; await saveNow(); renderRemote(); });
+$("remote-server").addEventListener("change", async (e) => { S.config.remote.server = e.target.value.trim(); await saveNow(); renderRemote(); });
+$("remote-copy").addEventListener("click", async () => {
+  const text = $("remote-url").textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Address copied");
+  } catch {
+    toast(text);
+  }
+});
+listen("remote", ({ payload }) => showRemoteStatus(payload));
+
+// ---- appearance -------------------------------------------------------------
+
+function renderLook() {
+  const ui = S.config.ui;
+  $("ui-accent").value = ui.accent;
+  $("ui-orb").value = ui.orb_size;
+  $("ui-orb-label").textContent = `${ui.orb_size} points across`;
+  $("ui-hide").checked = ui.hide_bubble;
+  $("ui-ptr-color").value = ui.pointer_color;
+  $("ui-ptr-size").value = ui.pointer_size;
+  $("ui-ptr-label").textContent = `${ui.pointer_size} points`;
+  document.querySelectorAll("#ui-ptr-style button").forEach((b) => b.classList.toggle("on", b.dataset.v === ui.pointer_style));
+}
+
+function previewPointer() {
+  // The overlay reads the saved settings, so wait for the save to land.
+  setTimeout(() => window.__TAURI__.event.emit("pointer", { x: screen.width / 2, y: screen.height * 0.4, action: "click" }), 650);
+}
+
+for (const [id, key, numeric] of [["ui-accent", "accent"], ["ui-orb", "orb_size", true], ["ui-ptr-color", "pointer_color"], ["ui-ptr-size", "pointer_size", true]]) {
+  $(id).addEventListener("input", (e) => {
+    S.config.ui[key] = numeric ? Number(e.target.value) : e.target.value;
+    save();
+    renderLook();
+    if (key.startsWith("pointer")) previewPointer();
+  });
+}
+$("ui-hide").addEventListener("change", (e) => {
+  S.config.ui.hide_bubble = e.target.checked;
+  save();
+  if (e.target.checked) toast(`Hidden. ${prettyCombo(S.config.hotkeys.voice)} to talk, ${prettyCombo(S.config.hotkeys.toggle)} to show the bar.`);
+});
+document.querySelectorAll("#ui-ptr-style button").forEach((b) =>
+  b.addEventListener("click", () => { S.config.ui.pointer_style = b.dataset.v; save(); renderLook(); previewPointer(); })
+);
+$("ui-ptr-test").addEventListener("click", () => window.__TAURI__.event.emit("pointer", { x: screen.width / 2, y: screen.height * 0.4, action: "click" }));
+
+// ---- first-run setup --------------------------------------------------------
+
+let obStep = 0;
+let obSteps = [];
+
+async function buildSetup() {
+  const perms = await invoke("permissions");
+  obSteps = [
+    { tab: "models", title: "1. Choose a model", text: "Pick a provider. Local ones are free and private; cloud ones need an API key, and the models load once you paste it. Press Test before moving on.",
+      ok: () => { const p = spec(S.config.provider); return !!p && isReady(p); } },
+    { tab: "voice", title: "2. Set up your voice", text: "Download a Whisper model (Base is a good start), choose your microphone, then record 4 seconds to check it hears you. Or turn voice off.",
+      ok: async () => S.config.stt.mode !== "local" || (await invoke("whisper_models")).some((m) => m.installed && m.id === S.config.stt.local_model) },
+    ...(perms.needed ? [{ tab: "permissions", title: "3. Grant permissions", text: "macOS needs your OK before Nanodive can see the screen and use the mouse and keyboard. Grant both, then use Test capture.",
+      ok: async () => { const p = await invoke("permissions"); return p.screen && p.accessibility; } }] : []),
+    { tab: "shortcuts", title: `${perms.needed ? 4 : 3}. Learn the shortcuts`, text: "These work from any app. Change any that clash with something you already use.", ok: () => true },
+  ];
+}
+
+async function renderSetup() {
+  const step = obSteps[obStep];
+  $("onboard").hidden = false;
+  showTab(step.tab);
+  $("ob-title").textContent = step.title;
+  $("ob-text").textContent = step.text;
+  $("ob-back").hidden = obStep === 0;
+  $("ob-dots").replaceChildren(...obSteps.map((_, i) => el("i", i < obStep ? "done" : i === obStep ? "on" : "")));
+  refreshSetupButton();
+}
+
+// "Do this later" becomes "Next" as soon as the step is done.
+async function refreshSetupButton() {
+  const done = await obSteps[obStep].ok();
+  $("ob-next").textContent = obStep === obSteps.length - 1 ? "Finish" : done ? "Next" : "Do this later";
+  $("ob-next").classList.toggle("primary", done);
+}
+
+async function startSetup() {
+  await buildSetup();
+  obStep = 0;
+  renderSetup();
+}
+
+async function finishSetup() {
+  $("onboard").hidden = true;
+  S.config.onboarded = true;
+  await saveNow();
+  toast(`You're set. Press ${prettyCombo(S.config.hotkeys.toggle)} anywhere to start.`);
+}
+
+$("ob-next").addEventListener("click", () => { if (obStep >= obSteps.length - 1) return finishSetup(); obStep += 1; renderSetup(); });
+$("ob-back").addEventListener("click", () => { obStep = Math.max(0, obStep - 1); renderSetup(); });
+$("ob-skip").addEventListener("click", finishSetup);
+$("redo-setup").addEventListener("click", startSetup);
+setInterval(() => { if (!$("onboard").hidden && !document.hidden) refreshSetupButton(); }, 2500);
+
+// ---- shortcuts --------------------------------------------------------------
+
+const MAC = () => S.os === "macos";
+const HOTKEYS = [
+  ["toggle", "Show or hide the bar", "Brings the bar forward with the cursor in it, or hides it."],
+  ["voice", "Talk", "Starts listening. Press it again to stop and run what you said."],
+  ["stop", "Stop", "Stops the task that is running."],
+];
+
+function prettyKey(part) {
+  const names = MAC()
+    ? { Super: "⌘", Alt: "⌥", Ctrl: "⌃", Shift: "⇧" }
+    : { Super: S.os === "windows" ? "Win" : "Super", Alt: "Alt", Ctrl: "Ctrl", Shift: "Shift" };
+  if (names[part]) return names[part];
+  return part.replace(/^Key/, "").replace(/^Digit/, "").replace(/^Arrow/, "").replace("Escape", "Esc");
+}
+
+function prettyCombo(combo) {
+  return combo ? combo.split("+").map(prettyKey).join(MAC() ? " " : " + ") : "Not set";
+}
+
+function showHotkeyWarnings(warnings) {
+  msg("hotkey-msg", (warnings || []).join(" "), warnings?.length ? "bad" : "");
+}
+
+function renderHotkeys() {
+  $("mods-hint").textContent = MAC() ? "⌘ ⌥ ⌃" : "Ctrl, Alt or Win";
+  const box = $("hotkey-list");
+  box.replaceChildren();
+  for (const [key, title, sub] of HOTKEYS) {
+    const row = el("div", "rowline");
+    const info = el("div", "grow");
+    info.append(el("div", "title", title), el("div", "sub", sub));
+    const field = el("button", "btn hotkey", prettyCombo(S.config.hotkeys[key]));
+    const clear = el("button", "btn ghost", "Clear");
+    field.addEventListener("click", () => recordHotkey(key, field));
+    clear.addEventListener("click", async () => { S.config.hotkeys[key] = ""; await saveNow(); renderHotkeys(); });
+    row.append(info, field, clear);
+    box.append(row);
+  }
+}
+
+// Waits for one key combination. The global shortcuts are switched off meanwhile,
+// so pressing a current one records it instead of triggering it.
+async function recordHotkey(key, field) {
+  await invoke("hotkeys_pause", { paused: true });
+  field.classList.add("recording");
+  field.textContent = "Press keys… (Esc cancels)";
+  const finish = async (combo) => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onBlur);
+    if (combo) S.config.hotkeys[key] = combo;
+    if (combo) await saveNow();
+    showHotkeyWarnings(await invoke("hotkeys_pause", { paused: false }));
+    renderHotkeys();
+  };
+  const onBlur = () => finish(null);
+  const onKey = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
+    const strong = e.ctrlKey || e.altKey || e.metaKey;
+    if (e.code === "Escape" && !strong) return finish(null);
+    if (!strong && !/^F\d+$/.test(e.code)) {
+      field.textContent = "Add " + (MAC() ? "⌘, ⌥ or ⌃" : "Ctrl, Alt or Win");
+      return;
+    }
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Super");
+    parts.push(e.code);
+    finish(parts.join("+"));
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onBlur);
+}
+
+// ---- permissions ------------------------------------------------------------
+
+async function renderPermissions() {
+  const p = await invoke("permissions");
+  const box = $("perm-list");
+  box.replaceChildren();
+  if (!p.needed) {
+    $("perm-lead").textContent = "This system does not ask for special permissions. On Linux with Wayland, screen capture and input depend on your desktop; X11 works out of the box.";
+    box.hidden = true;
+    return;
+  }
+  const rows = [
+    ["screen", "Screen Recording", "Lets Nanodive see the screen.", p.screen],
+    ["accessibility", "Accessibility", "Lets Nanodive click and type for you.", p.accessibility],
+    ["microphone", "Microphone", "Asked the first time you use voice.", null],
+  ];
+  for (const [kind, title, sub, granted] of rows) {
+    const row = el("div", "rowline");
+    const info = el("div", "grow");
+    info.append(el("div", "title", title), el("div", "sub", granted === null ? sub : `${sub} ${granted ? "Granted." : "Not granted yet."}`));
+    const open = el("button", "btn", "Open System Settings");
+    open.addEventListener("click", () => invoke("open_permission", { kind }));
+    row.append(el("span", "dot" + (granted === null ? "" : granted ? " ok" : " bad")), info, open);
+    box.append(row);
+  }
+  const row = el("div", "rowline");
+  const info = el("div", "grow");
+  info.append(el("div", "title", "Check"), el("div", "sub", "Takes one screenshot to confirm capture works."));
+  const test = el("button", "btn", "Test capture");
+  test.addEventListener("click", async () => {
+    try { msg("perm-msg", await invoke("test_capture"), "ok"); } catch (e) { msg("perm-msg", String(e), "bad"); }
+    renderPermissions();
+  });
+  row.append(el("span", "dot"), info, test);
+  box.append(row);
+}
+
+// ---- general ----------------------------------------------------------------
+
+function renderGeneral() {
+  $("dry-run").checked = S.config.dry_run;
+  $("show-capture").checked = S.config.show_in_capture;
+  $("max-steps").value = S.config.max_steps;
+}
+$("dry-run").addEventListener("change", (e) => { S.config.dry_run = e.target.checked; save(); });
+$("show-capture").addEventListener("change", (e) => { S.config.show_in_capture = e.target.checked; save(); });
+$("max-steps").addEventListener("change", (e) => {
+  S.config.max_steps = Math.min(60, Math.max(1, parseInt(e.target.value, 10) || 15));
+  e.target.value = S.config.max_steps;
+  save();
+});
+
+// ---- start ------------------------------------------------------------------
+
+(async () => {
+  S = await invoke("get_state");
+  $("ver").textContent = `v${S.version} · ${S.os}`;
+  renderProviders();
+  renderProviderForm();
+  if (S.config.provider) loadModels(true);
+  renderVoice();
+  renderGeneral();
+  if (!S.config.onboarded) startSetup();
+  else if (S.start_tab && $("tab-" + S.start_tab)) showTab(S.start_tab);
+})();

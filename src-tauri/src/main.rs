@@ -1,0 +1,709 @@
+// Nanodive: a tiny voice and screen agent. See README.md.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod agent;
+mod audio;
+mod cli;
+mod config;
+mod input;
+mod models;
+mod providers;
+mod quick;
+mod remote;
+mod screen;
+mod stt;
+
+use config::{Config, ProviderCfg};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+/// Side of the window when the bar is collapsed to its round button.
+fn mini_side(cfg: &Config) -> f64 {
+    cfg.ui.orb_size + 22.0
+}
+
+pub struct AppState {
+    pub cfg: Mutex<Config>,
+    pub cfg_path: PathBuf,
+    pub models_dir: PathBuf,
+    pub http: reqwest::Client,
+    pub running: AtomicBool,
+    pub stop: AtomicBool,
+    pub stop_signal: tokio::sync::Notify,
+    /// Agent events as JSON, for the remote link.
+    pub events: tokio::sync::broadcast::Sender<String>,
+    pub recorder: audio::Recorder,
+    pub remote_task: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
+    pub remote_status: Mutex<Value>,
+    /// Registered global shortcuts and what each one does.
+    pub hotkeys: Mutex<Vec<(Shortcut, &'static str)>>,
+}
+
+// ---- macOS specifics -------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+mod mac {
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        pub fn AXIsProcessTrusted() -> bool;
+    }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        pub fn CGPreflightScreenCaptureAccess() -> bool;
+        pub fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    /// Hides the app, which gives keyboard focus back to the app behind it.
+    pub fn hide() {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let nil: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![app, hide: nil];
+        }
+    }
+
+    /// Brings the windows back without taking focus again.
+    pub fn unhide_without_focus() {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![app, unhideWithoutActivation];
+        }
+    }
+}
+
+/// If the bubble has keyboard focus, hands it back to the app underneath so
+/// typed text and shortcuts go there. Only macOS needs (and gets) this today.
+pub async fn yield_focus(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let focused = app.get_webview_window("bubble").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+        if !focused {
+            return;
+        }
+        let _ = agent::on_main(app, mac::hide).await;
+        tokio::time::sleep(std::time::Duration::from_millis(140)).await;
+        let _ = agent::on_main(app, mac::unhide_without_focus).await;
+        tokio::time::sleep(std::time::Duration::from_millis(160)).await;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+// ---- commands --------------------------------------------------------------
+
+#[tauri::command]
+fn get_state(state: State<AppState>) -> Value {
+    json!({
+        "config": *state.cfg.lock().unwrap(),
+        "providers": providers::SPECS,
+        "os": std::env::consts::OS,
+        "version": env!("CARGO_PKG_VERSION"),
+        "local_stt": cfg!(feature = "local-stt"),
+        "running": state.running.load(Ordering::SeqCst),
+        // `nanodive --settings=voice` opens Settings on that tab.
+        "start_tab": std::env::args().find_map(|a| a.strip_prefix("--settings=").map(str::to_string)),
+    })
+}
+
+#[tauri::command]
+fn save_config(app: AppHandle, state: State<AppState>, mut config: Config) -> Result<Vec<String>, String> {
+    let (remote_changed, hotkeys_changed) = {
+        let mut current = state.cfg.lock().unwrap();
+        // The device identity only changes through remote_new_link, and the
+        // bar's place on screen only through the bar itself.
+        config.remote.device_id = current.remote.device_id.clone();
+        config.remote.token = current.remote.token.clone();
+        // Signing in and out go through their own commands.
+        config.remote.account_token = current.remote.account_token.clone();
+        config.remote.email = current.remote.email.clone();
+        config.remote.plan = current.remote.plan.clone();
+        config.bubble = current.bubble.clone();
+        config.normalize();
+        let remote_changed = current.remote.enabled != config.remote.enabled
+            || current.remote.server != config.remote.server;
+        if current.ui.hide_bubble != config.ui.hide_bubble {
+            if let Some(w) = app.get_webview_window("bubble") {
+                let _ = if config.ui.hide_bubble { w.hide() } else { w.show() };
+            }
+        }
+        let hotkeys_changed = current.hotkeys != config.hotkeys;
+        config.save(&state.cfg_path)?;
+        *current = config;
+        (remote_changed, hotkeys_changed)
+    };
+    if remote_changed {
+        remote::restart(&app);
+    }
+    let warnings = if hotkeys_changed { register_hotkeys(&app) } else { Vec::new() };
+    apply_capture_setting(&app);
+    let _ = app.emit("config", ());
+    Ok(warnings)
+}
+
+/// Turns the global shortcuts off while one is being recorded in Settings.
+#[tauri::command]
+fn hotkeys_pause(app: AppHandle, paused: bool) -> Vec<String> {
+    if paused {
+        let _ = app.global_shortcut().unregister_all();
+        app.state::<AppState>().hotkeys.lock().unwrap().clear();
+        Vec::new()
+    } else {
+        register_hotkeys(&app)
+    }
+}
+
+#[tauri::command]
+async fn list_models(state: State<'_, AppState>, provider: String, settings: ProviderCfg) -> Result<Vec<String>, String> {
+    let spec = providers::find(&provider).ok_or("Unknown provider.")?;
+    let resolved = providers::resolve_with(spec, &settings)?;
+    providers::list_models(&state.http, &resolved).await
+}
+
+#[tauri::command]
+async fn test_provider(state: State<'_, AppState>, provider: String) -> Result<String, String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let resolved = providers::resolve(&cfg, &provider)?;
+    let started = std::time::Instant::now();
+    providers::chat(&state.http, &resolved, "This is a connection test.", "Reply with the single word: ok", None).await?;
+    Ok(format!("{} answered in {:.1}s", resolved.model, started.elapsed().as_secs_f32()))
+}
+
+/// Whether a command-line provider is installed, and which version.
+#[tauri::command]
+async fn cli_status(state: State<'_, AppState>, provider: String) -> Result<String, String> {
+    let custom = state.cfg.lock().unwrap().providers.get(&provider).map(|p| p.base_url.clone()).unwrap_or_default();
+    cli::version(&provider, &custom).await
+}
+
+#[tauri::command]
+fn run_task(app: AppHandle, text: String) -> Result<(), String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("Say or type what you want done.".into());
+    }
+    tauri::async_runtime::spawn(agent::run(app, text, "local"));
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_task(state: State<AppState>) {
+    state.stop.store(true, Ordering::SeqCst);
+    state.stop_signal.notify_waiters();
+}
+
+#[tauri::command]
+fn list_mics() -> Vec<String> {
+    audio::devices()
+}
+
+#[tauri::command]
+fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let mic = state.cfg.lock().unwrap().stt.mic.clone();
+    state.recorder.start(&mic)?;
+    // Feed the waveforms while the microphone is open.
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        while state.recorder.is_active() {
+            let _ = app.emit("mic-level", state.recorder.level());
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let _ = app.emit("mic-level", -1.0);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn stop_listening(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let samples = state.recorder.stop()?;
+    stt::transcribe(&app, samples).await
+}
+
+#[tauri::command]
+fn whisper_models(state: State<AppState>) -> Vec<models::WhisperModel> {
+    models::whisper_list(&state.models_dir)
+}
+
+#[tauri::command]
+async fn download_whisper(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
+    models::download_whisper(&app, &state.http, &state.models_dir, &id).await
+}
+
+#[tauri::command]
+fn delete_whisper(state: State<AppState>, id: String) -> Result<(), String> {
+    models::delete_whisper(&state.models_dir, &id)
+}
+
+#[tauri::command]
+async fn ollama_pull(app: AppHandle, state: State<'_, AppState>, name: String) -> Result<(), String> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let base = providers::resolve(&cfg, "ollama")?.base;
+    models::ollama_pull(&app, &state.http, &base, &name).await
+}
+
+#[tauri::command]
+fn permissions() -> Value {
+    #[cfg(target_os = "macos")]
+    {
+        let (screen, accessibility) = unsafe { (mac::CGPreflightScreenCaptureAccess(), mac::AXIsProcessTrusted()) };
+        json!({"needed": true, "screen": screen, "accessibility": accessibility})
+    }
+    #[cfg(not(target_os = "macos"))]
+    json!({"needed": false, "screen": true, "accessibility": true})
+}
+
+/// Opens the right page of System Settings (macOS).
+#[tauri::command]
+fn open_permission(kind: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let pane = match kind.as_str() {
+            "screen" => {
+                unsafe { mac::CGRequestScreenCaptureAccess() };
+                "Privacy_ScreenCapture"
+            }
+            "accessibility" => "Privacy_Accessibility",
+            "microphone" => "Privacy_Microphone",
+            _ => return Err("Unknown permission.".into()),
+        };
+        std::process::Command::new("open")
+            .arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}"))
+            .status()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = kind;
+    Ok(())
+}
+
+/// Takes one screenshot, which also makes macOS show its permission prompt.
+#[tauri::command]
+async fn test_capture() -> Result<String, String> {
+    let shot = tokio::task::spawn_blocking(|| screen::capture(1280, 60)).await.map_err(|e| e.to_string())??;
+    Ok(format!("Captured {}x{} ({} KB)", shot.w, shot.h, shot.jpeg.len() / 1024))
+}
+
+#[tauri::command]
+fn remote_info(state: State<AppState>) -> Value {
+    let cfg = state.cfg.lock().unwrap();
+    json!({
+        "status": *state.remote_status.lock().unwrap(),
+        "signed_in": !cfg.remote.account_token.is_empty(),
+        "email": cfg.remote.email,
+        "plan": cfg.remote.plan,
+        "site": cfg.remote.server.trim_end_matches('/'),
+    })
+}
+
+fn computer_name() -> String {
+    let run = |program: &str, args: &[&str]| {
+        std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_end_matches(".local").to_string())
+            .filter(|n| !n.is_empty())
+    };
+    // macOS has a friendly name ("Sam's MacBook"); elsewhere the host name will do.
+    let friendly = if cfg!(target_os = "macos") { run("scutil", &["--get", "ComputerName"]) } else { None };
+    friendly.or_else(|| run("hostname", &[])).unwrap_or_else(|| "My computer".into())
+}
+
+/// Signs in to Nanodive Cloud. The password goes to the server once and is not stored.
+#[tauri::command]
+async fn account_sign_in(app: AppHandle, state: State<'_, AppState>, email: String, password: String) -> Result<(), String> {
+    let (server, device_id) = {
+        let cfg = state.cfg.lock().unwrap();
+        (cfg.remote.server.trim_end_matches('/').to_string(), cfg.remote.device_id.clone())
+    };
+    let body = json!({
+        "email": email.trim(),
+        "password": password,
+        "client": "desktop",
+        "device": {"id": device_id, "name": computer_name(), "platform": std::env::consts::OS, "appVersion": env!("CARGO_PKG_VERSION")},
+    });
+    let res = state
+        .http
+        .post(format!("{server}/api/auth/login"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| format!("Could not reach {server}. Check your connection and try again."))?;
+    let status = res.status();
+    let answer: Value = res.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let message = answer["error"]["message"].as_str().unwrap_or("Sign-in failed. Check your email and password.");
+        return Err(message.to_string());
+    }
+    let token = answer["token"].as_str().ok_or("The server did not return a session.")?.to_string();
+    let user = &answer["user"];
+    let plan = user["plan"]["name"].as_str().or(user["plan"].as_str()).or(user["planName"].as_str()).unwrap_or("");
+    {
+        let mut cfg = state.cfg.lock().unwrap();
+        cfg.remote.account_token = token;
+        cfg.remote.email = user["email"].as_str().unwrap_or(email.trim()).to_string();
+        cfg.remote.plan = plan.to_string();
+        cfg.remote.enabled = true;
+        cfg.save(&state.cfg_path)?;
+    }
+    remote::restart(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn account_sign_out(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    {
+        let mut cfg = state.cfg.lock().unwrap();
+        cfg.remote.account_token.clear();
+        cfg.remote.email.clear();
+        cfg.remote.plan.clear();
+        cfg.remote.enabled = false;
+        cfg.save(&state.cfg_path)?;
+    }
+    remote::restart(&app);
+    Ok(())
+}
+
+/// Opens a page of the Nanodive site (sign-up, plans) in the browser.
+#[tauri::command]
+fn open_site(state: State<AppState>, page: String) -> Result<(), String> {
+    let allowed = ["signup", "pricing", "app", "forgot"];
+    if !allowed.contains(&page.as_str()) {
+        return Err("Unknown page.".into());
+    }
+    let server = state.cfg.lock().unwrap().remote.server.trim_end_matches('/').to_string();
+    input::open(&format!("{server}/{page}"))
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle) {
+    show_settings(&app);
+}
+
+/// Sizes the bar window: the round button alone, or the bar at the height its content needs.
+#[tauri::command]
+fn bubble_layout(app: AppHandle, state: State<AppState>, mini: bool, height: f64) {
+    let Some(w) = app.get_webview_window("bubble") else { return };
+    let mut cfg = state.cfg.lock().unwrap();
+    let mode_changed = cfg.bubble.mini != mini;
+    cfg.bubble.mini = mini;
+    if mini {
+        let _ = w.set_min_size(None::<LogicalSize<f64>>);
+        let _ = w.set_resizable(false);
+        let side = mini_side(&cfg);
+        let _ = w.set_size(LogicalSize::new(side, side));
+    } else {
+        let _ = w.set_resizable(true);
+        let _ = w.set_min_size(Some(LogicalSize::new(340.0, 72.0)));
+        let _ = w.set_size(LogicalSize::new(cfg.bubble.width, height.clamp(72.0, 640.0)));
+    }
+    if mode_changed {
+        let _ = cfg.save(&state.cfg_path);
+    }
+}
+
+/// Remembers where the user put the bar and how wide they made it.
+#[tauri::command]
+fn bubble_moved(app: AppHandle, state: State<AppState>) {
+    let Some(w) = app.get_webview_window("bubble") else { return };
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let mut cfg = state.cfg.lock().unwrap();
+    if let Ok(pos) = w.outer_position() {
+        cfg.bubble.x = Some(pos.x as f64 / scale);
+        cfg.bubble.y = Some(pos.y as f64 / scale);
+    }
+    if !cfg.bubble.mini {
+        if let Ok(size) = w.inner_size() {
+            cfg.bubble.width = (size.width as f64 / scale).clamp(340.0, 900.0);
+        }
+    }
+    let _ = cfg.save(&state.cfg_path);
+}
+
+#[tauri::command]
+fn show_bubble(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("bubble") {
+        let _ = w.show();
+    }
+}
+
+#[tauri::command]
+fn hide_bubble(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("bubble") {
+        let _ = w.hide();
+    }
+}
+
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only https links can be opened.".into());
+    }
+    input::open(&url)
+}
+
+// ---- windows, tray, shortcut ------------------------------------------------
+
+fn show_settings(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+fn toggle_bubble(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("bubble") else { return };
+    let visible = w.is_visible().unwrap_or(false);
+    let focused = w.is_focused().unwrap_or(false);
+    if visible && focused {
+        let _ = w.hide();
+    } else {
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = w.emit("focus-input", ());
+    }
+}
+
+fn apply_capture_setting(app: &AppHandle) {
+    let show = app.state::<AppState>().cfg.lock().unwrap().show_in_capture;
+    for label in ["bubble", "overlay"] {
+        if let Some(w) = app.get_webview_window(label) {
+            let _ = w.set_content_protected(!show);
+        }
+    }
+}
+
+/// The overlay is a see-through, click-through window over the main display.
+/// It draws the pointer marker, and the status pill when the bar is hidden.
+fn place_overlay(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("overlay") else { return };
+    let _ = w.set_ignore_cursor_events(true);
+    if let Ok(Some(m)) = w.primary_monitor() {
+        let s = m.scale_factor();
+        let _ = w.set_position(LogicalPosition::new(m.position().x as f64 / s, m.position().y as f64 / s));
+        let _ = w.set_size(LogicalSize::new(m.size().width as f64 / s, m.size().height as f64 / s));
+    }
+    let _ = w.show();
+    let _ = w.set_ignore_cursor_events(true);
+}
+
+fn place_bubble(app: &AppHandle) {
+    let Some(w) = app.get_webview_window("bubble") else { return };
+    let bubble = app.state::<AppState>().cfg.lock().unwrap().bubble.clone();
+    let side = mini_side(&app.state::<AppState>().cfg.lock().unwrap());
+    let _ = w.set_size(LogicalSize::new(if bubble.mini { side } else { bubble.width }, if bubble.mini { side } else { 72.0 }));
+    // Use the remembered spot if a display still covers it.
+    if let (Some(x), Some(y)) = (bubble.x, bubble.y) {
+        let on_screen = w.available_monitors().unwrap_or_default().iter().any(|m| {
+            let s = m.scale_factor();
+            let (left, top) = (m.position().x as f64 / s, m.position().y as f64 / s);
+            let (width, height) = (m.size().width as f64 / s, m.size().height as f64 / s);
+            x >= left - 20.0 && x < left + width - 40.0 && y >= top && y < top + height - 40.0
+        });
+        if on_screen {
+            let _ = w.set_position(LogicalPosition::new(x, y));
+            return;
+        }
+    }
+    if let Ok(Some(m)) = w.primary_monitor() {
+        let scale = m.scale_factor();
+        let left = m.position().x as f64 / scale;
+        let top = m.position().y as f64 / scale;
+        let width = m.size().width as f64 / scale;
+        let _ = w.set_position(LogicalPosition::new(left + (width - bubble.width) / 2.0, top + 56.0));
+    }
+}
+
+/// Lets mouse events fall through the bar to whatever is underneath.
+pub fn bubble_passthrough(app: &AppHandle, on: bool) {
+    if let Some(w) = app.get_webview_window("bubble") {
+        let _ = w.set_ignore_cursor_events(on);
+    }
+}
+
+/// Registers the shortcuts from the settings. Returns a message for each one
+/// that could not be used, so the user can pick another.
+fn register_hotkeys(app: &AppHandle) -> Vec<String> {
+    let state = app.state::<AppState>();
+    let keys = state.cfg.lock().unwrap().hotkeys.clone();
+    let _ = app.global_shortcut().unregister_all();
+    let mut active = Vec::new();
+    let mut warnings = Vec::new();
+    for (combo, action, name) in [(keys.toggle, "toggle", "Show or hide"), (keys.voice, "voice", "Voice"), (keys.stop, "stop", "Stop")] {
+        if combo.trim().is_empty() {
+            continue;
+        }
+        match combo.parse::<Shortcut>() {
+            Ok(shortcut) if active.iter().any(|(s, _)| *s == shortcut) => {
+                warnings.push(format!("{name}: {combo} is already used by another Nanodive shortcut."));
+            }
+            Ok(shortcut) => match app.global_shortcut().register(shortcut) {
+                Ok(()) => active.push((shortcut, action)),
+                Err(_) => warnings.push(format!("{name}: {combo} is taken by another app. Choose a different shortcut.")),
+            },
+            Err(_) => warnings.push(format!("{name}: \"{combo}\" is not a valid shortcut.")),
+        }
+    }
+    *state.hotkeys.lock().unwrap() = active;
+    warnings
+}
+
+fn on_hotkey(app: &AppHandle, pressed: &Shortcut) {
+    let state = app.state::<AppState>();
+    let action = state.hotkeys.lock().unwrap().iter().find(|(s, _)| s == pressed).map(|(_, a)| *a);
+    match action {
+        Some("toggle") => toggle_bubble(app),
+        Some("voice") => {
+            if let Some(w) = app.get_webview_window("bubble") {
+                // With the bar hidden, the overlay shows that Nanodive is listening.
+                if !state.cfg.lock().unwrap().ui.hide_bubble {
+                    let _ = w.show();
+                }
+                let _ = w.emit("hotkey-voice", ());
+            }
+        }
+        Some("stop") => {
+            state.stop.store(true, Ordering::SeqCst);
+            state.stop_signal.notify_waiters();
+        }
+        _ => {}
+    }
+}
+
+fn main() {
+    // Two TLS stacks end up in the build; pick one provider for both.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    tauri::Builder::default()
+        // Opening Nanodive a second time brings the running one forward instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("bubble") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, pressed, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        on_hotkey(app, pressed);
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let cfg_path = app.path().app_config_dir()?.join("config.json");
+            let models_dir = app.path().app_data_dir()?.join("models");
+            let cfg = Config::load(&cfg_path);
+            let _ = cfg.save(&cfg_path);
+            let http = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(180))
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .user_agent(concat!("nanodive/", env!("CARGO_PKG_VERSION")))
+                .build()?;
+            app.manage(AppState {
+                cfg: Mutex::new(cfg),
+                cfg_path,
+                models_dir,
+                http,
+                running: AtomicBool::new(false),
+                stop: AtomicBool::new(false),
+                stop_signal: tokio::sync::Notify::new(),
+                events: tokio::sync::broadcast::channel(64).0,
+                recorder: audio::Recorder::default(),
+                remote_task: Mutex::new(None),
+                remote_status: Mutex::new(json!({"state": "off", "detail": ""})),
+                hotkeys: Mutex::new(Vec::new()),
+            });
+
+            let handle = app.handle().clone();
+            let show = MenuItem::with_id(app, "show", "Show or hide Nanodive", true, None::<&str>)?;
+            let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit Nanodive", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
+            let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Nanodive").on_menu_event(|app, event| {
+                match event.id.as_ref() {
+                    "show" => toggle_bubble(app),
+                    "settings" => show_settings(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                }
+            });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+
+            // Another app may own a shortcut; the tray menu still works then.
+            for warning in register_hotkeys(&handle) {
+                eprintln!("{warning}");
+            }
+            place_bubble(&handle);
+            place_overlay(&handle);
+            let (hidden, first_run) = {
+                let cfg = handle.state::<AppState>().cfg.lock().unwrap().clone();
+                (cfg.ui.hide_bubble, !cfg.onboarded)
+            };
+            if hidden {
+                if let Some(w) = handle.get_webview_window("bubble") {
+                    let _ = w.hide();
+                }
+            }
+            // First run opens the setup; `nanodive --settings` opens Settings any time.
+            if first_run || std::env::args().any(|a| a.starts_with("--settings")) {
+                show_settings(&handle);
+            }
+            apply_capture_setting(&handle);
+            remote::restart(&handle);
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing Settings hides it; the app lives in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "settings" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            save_config,
+            list_models,
+            test_provider,
+            cli_status,
+            run_task,
+            stop_task,
+            start_listening,
+            stop_listening,
+            whisper_models,
+            download_whisper,
+            delete_whisper,
+            ollama_pull,
+            permissions,
+            open_permission,
+            test_capture,
+            remote_info,
+            account_sign_in,
+            account_sign_out,
+            open_site,
+            list_mics,
+            show_bubble,
+            open_settings,
+            hotkeys_pause,
+            bubble_layout,
+            bubble_moved,
+            hide_bubble,
+            open_external,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Nanodive");
+}

@@ -1,0 +1,227 @@
+//! Settings, stored as one JSON file in the app config directory.
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fs, path::Path};
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProviderCfg {
+    pub api_key: String,
+    pub base_url: String,
+    pub model: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SttCfg {
+    /// "local" (Whisper on this machine), "api" (a provider's transcription endpoint) or "off".
+    pub mode: String,
+    pub local_model: String,
+    pub api_provider: String,
+    pub api_model: String,
+    /// "auto" or a language code such as "en", "ar", "fr".
+    pub language: String,
+    /// Name of the microphone to use; empty means the system default.
+    pub mic: String,
+}
+
+impl Default for SttCfg {
+    fn default() -> Self {
+        Self {
+            mode: "local".into(),
+            local_model: "base".into(),
+            api_provider: "openai".into(),
+            api_model: "whisper-1".into(),
+            language: "auto".into(),
+            mic: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteCfg {
+    pub enabled: bool,
+    pub server: String,
+    pub device_id: String,
+    pub token: String,
+    /// Sign-in for Nanodive Cloud, which mobile control runs through.
+    pub account_token: String,
+    pub email: String,
+    pub plan: String,
+}
+
+impl Default for RemoteCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            // Development builds talk to a Nanodive Cloud running on this machine.
+            server: if cfg!(debug_assertions) { "http://localhost:8787" } else { "https://nanodive.app" }.into(),
+            device_id: String::new(),
+            token: String::new(),
+            account_token: String::new(),
+            email: String::new(),
+            plan: String::new(),
+        }
+    }
+}
+
+/// Global shortcuts, written like "Alt+Space" or "Ctrl+Alt+KeyV". Empty turns one off.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Hotkeys {
+    /// Show or hide the bar.
+    pub toggle: String,
+    /// Start listening; press again to stop and run.
+    pub voice: String,
+    /// Stop the running task.
+    pub stop: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        // Alt+Space is free on macOS but opens the window menu on Windows.
+        if cfg!(target_os = "macos") {
+            Self { toggle: "Alt+Space".into(), voice: "Alt+Shift+Space".into(), stop: "Alt+Escape".into() }
+        } else {
+            Self { toggle: "Ctrl+Alt+Space".into(), voice: "Ctrl+Alt+KeyV".into(), stop: "Ctrl+Alt+Escape".into() }
+        }
+    }
+}
+
+/// How Nanodive looks on screen.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiCfg {
+    /// Diameter of the round button, in points.
+    pub orb_size: f64,
+    /// Accent colour of the bar and button, as #rrggbb.
+    pub accent: String,
+    /// Keep the bar off screen and work with shortcuts only.
+    pub hide_bubble: bool,
+    /// The marker that shows where Nanodive is about to act: "ring", "arrow", "dot" or "none".
+    pub pointer_style: String,
+    pub pointer_color: String,
+    pub pointer_size: f64,
+}
+
+impl Default for UiCfg {
+    fn default() -> Self {
+        Self {
+            orb_size: 54.0,
+            accent: "#38bdf8".into(),
+            hide_bubble: false,
+            pointer_style: "ring".into(),
+            pointer_color: "#38bdf8".into(),
+            pointer_size: 40.0,
+        }
+    }
+}
+
+/// Where the bar sits and how it looks; remembered between launches.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BubbleCfg {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: f64,
+    /// Collapsed to just the round button.
+    pub mini: bool,
+}
+
+impl Default for BubbleCfg {
+    fn default() -> Self {
+        Self { x: None, y: None, width: 460.0, mini: false }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Id of the selected provider; empty until the user picks one.
+    pub provider: String,
+    pub providers: HashMap<String, ProviderCfg>,
+    pub stt: SttCfg,
+    pub remote: RemoteCfg,
+    pub max_steps: u32,
+    /// Show what would happen without clicking or typing.
+    pub dry_run: bool,
+    /// Let screenshots and recordings include the bar (for demos). Off by
+    /// default so the model and remote viewers see the screen without it.
+    pub show_in_capture: bool,
+    pub hotkeys: Hotkeys,
+    pub bubble: BubbleCfg,
+    pub ui: UiCfg,
+    /// The first-run setup has been finished or skipped.
+    pub onboarded: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            provider: String::new(),
+            providers: HashMap::new(),
+            stt: SttCfg::default(),
+            remote: RemoteCfg::default(),
+            max_steps: 15,
+            dry_run: false,
+            show_in_capture: false,
+            hotkeys: Hotkeys::default(),
+            bubble: BubbleCfg::default(),
+            ui: UiCfg::default(),
+            onboarded: false,
+        }
+    }
+}
+
+pub fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    getrandom::getrandom(&mut buf).expect("OS random source");
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Self {
+        let mut cfg: Config = fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        cfg.normalize();
+        cfg
+    }
+
+    /// Fills in the values that must never be empty.
+    pub fn normalize(&mut self) {
+        if self.remote.device_id.len() < 16 {
+            self.remote.device_id = random_hex(16);
+        }
+        if self.remote.token.len() < 32 {
+            self.remote.token = random_hex(24);
+        }
+        self.max_steps = self.max_steps.clamp(1, 60);
+        self.bubble.width = self.bubble.width.clamp(340.0, 900.0);
+        self.ui.orb_size = self.ui.orb_size.clamp(36.0, 96.0);
+        self.ui.pointer_size = self.ui.pointer_size.clamp(16.0, 96.0);
+        // Colours end up in CSS, so only plain hex values are kept.
+        for colour in [&mut self.ui.accent, &mut self.ui.pointer_color] {
+            let ok = colour.len() == 7 && colour.starts_with('#') && colour[1..].chars().all(|c| c.is_ascii_hexdigit());
+            if !ok {
+                *colour = "#38bdf8".into();
+            }
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(path, text).map_err(|e| e.to_string())?;
+        // The file holds API keys: readable by the owner only.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+}

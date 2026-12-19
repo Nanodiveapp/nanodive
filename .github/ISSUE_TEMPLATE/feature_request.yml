@@ -1,0 +1,7 @@
+name: Feature request
+description: Suggest something Nanodive should do
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes: { label: What would you like, description: The problem you have, and what would solve it. }
+    validations: { required: true }

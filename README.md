@@ -1,0 +1,144 @@
+<div align="center">
+
+<img src="ui/icons/app.svg" width="88" alt="Nanodive logo">
+
+# Nanodive
+
+**The tiny open-source alternative to OpenAI Skydive.**
+
+Tell your computer what to do, by voice or by typing, and watch it do it.<br>
+A 6 MB desktop AI agent that works with any model: Ollama and other local LLMs, OpenAI, Claude, Gemini and more.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-38bdf8.svg)](LICENSE)
+[![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust-2563eb.svg)](https://tauri.app)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8b98ad.svg)](#platforms)
+[![Stars](https://img.shields.io/github/stars/xindex2/nanodive?style=flat&color=fbbf24)](https://github.com/xindex2/nanodive/stargazers)
+
+[**Download**](https://github.com/xindex2/nanodive/releases/latest) · [Website](https://nanodive.app) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+
+<img src="docs/demo.gif" width="820" alt="The Nanodive bar taking a task, opening Calculator, typing the sum and reporting the answer">
+
+</div>
+
+## Why Nanodive
+
+Skydive showed what a computer-use agent on your desktop can do. Nanodive is the same idea, small enough to read and open enough to own:
+
+- **Tiny.** A 6 MB app and a 3 MB installer on macOS. No Electron, no bundled browser.
+- **Any model.** You are not tied to one company. Use a model on your own machine, or any cloud provider.
+- **Private if you want it.** With a local model and local Whisper, nothing leaves your computer.
+- **Readable.** The agent loop is about 300 lines of Rust. No framework.
+
+## Features
+
+| | |
+|---|---|
+| **A small floating bar** | Press a shortcut anywhere, type or speak a task, and each step appears as it happens. Drag it, resize it, or fold it down to one round button. |
+| **20+ model providers** | Ollama, LM Studio, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks, Cerebras, Z.ai, Moonshot, Qwen, Hugging Face, LiteLLM, or any OpenAI-compatible endpoint. Model lists are read live from the provider. |
+| **Use the plan you already pay for** | With Codex CLI or Claude Code installed and signed in, Nanodive runs on your ChatGPT or Claude plan. No API key. |
+| **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |
+| **Instant commands** | "scroll down", "new tab", "press cmd+k", "type hello", "open Safari" run at once, without calling a model. |
+| **A pointer you can see** | A marker shows where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
+| **Your shortcuts** | Show, talk and stop each have a global shortcut you can change. Hide the bar completely and work with shortcuts only. |
+| **Dry run** | See the next action without anything being clicked. |
+| **Mobile control** | Watch your computer from your phone and send it tasks by typing or talking, through [nanodive.app](https://nanodive.app). |
+
+<div align="center">
+<img src="docs/settings.png" width="49%" alt="Settings: choosing a model provider">
+<img src="docs/voice.png" width="49%" alt="Settings: local Whisper models for voice">
+</div>
+
+## Install
+
+Download the latest build from [Releases](https://github.com/xindex2/nanodive/releases/latest), open it, and follow the short setup: pick a model, set up voice, grant permissions.
+
+On macOS, grant **Screen Recording** and **Accessibility** when asked (Settings, Permissions shows what is missing), then reopen the app.
+
+### Platforms
+
+| Platform | State |
+|---|---|
+| macOS 10.15+ | Works. This is where Nanodive is developed. |
+| Windows | Compiles from the same code. Not tested yet. |
+| Linux | Compiles from the same code. Not tested yet. |
+
+Reports and fixes for Windows and Linux are very welcome.
+
+## Build from source
+
+You need [Rust](https://rustup.rs), Node 18+, and CMake (for local Whisper).
+
+```bash
+git clone https://github.com/xindex2/nanodive.git
+cd nanodive
+npm install
+npm run dev        # run the app
+npm run build      # make an installer for this platform
+```
+
+No CMake? Build without local Whisper: `npm run tauri -- build -- --no-default-features`.
+
+When you run from a terminal with `npm run dev`, macOS attaches the Screen Recording and Accessibility permissions to the terminal app.
+
+## How it works
+
+1. **Look.** Nanodive takes a screenshot of the main display and scales it down.
+2. **Think.** It sends the task, the actions so far, and the screenshot to the model you chose.
+3. **Act.** The model replies with one action as JSON: click, drag, hover, type, key, scroll, open, done.
+4. **Repeat** until the model says it is done, you press stop, or the step limit is reached.
+
+The model is told never to enter passwords or payment details, and to ask before buying, sending or deleting. That is an instruction to the model, not a guarantee: watch what it does, and use Dry run when trying a new model.
+
+Default shortcuts: <kbd>⌥</kbd><kbd>Space</kbd> show or hide, <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> talk, <kbd>⌥</kbd><kbd>Esc</kbd> stop on macOS; <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Space</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>V</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Esc</kbd> on Windows and Linux.
+
+## What leaves your computer
+
+| Setup | Sent | To |
+|---|---|---|
+| Local model (Ollama, LM Studio) + local Whisper | Nothing | |
+| Cloud model | Your task and screenshots | The provider you chose |
+| Codex CLI or Claude Code | Your task and screenshots | OpenAI or Anthropic, through that program |
+| Provider transcription | Your recording | The provider you chose |
+| Mobile control on | Screen frames and step text | Nanodive Cloud, then the browser you signed in from. Not stored. |
+
+API keys are stored in the app's config file on your computer, readable only by your user account. There is no telemetry.
+
+## Mobile control
+
+<img src="docs/dashboard.png" width="820" alt="The Nanodive dashboard in a browser, showing a live view of a computer and the steps of a task">
+
+Mobile control is off until you sign in under Settings, Mobile control. The app then connects out to [nanodive.app](https://nanodive.app); you open the site on your phone, sign in with the same account, and pick your computer. Only your own account can reach it, the bar shows a REMOTE badge while it is on, and nothing listens on your network.
+
+The app is free and open source, with every feature included. Mobile control runs through our servers, so it has a free daily allowance and a paid plan. That plan is what funds development.
+
+## FAQ
+
+**Is this made by OpenAI?** No. Nanodive is an independent project and is not affiliated with OpenAI.
+
+**Which model should I use?** Any model that can read images. Larger vision models click more accurately; small local models are private and free but make more mistakes.
+
+**Does it work offline?** Yes, with Ollama or LM Studio and a downloaded Whisper model.
+
+**Is it safe?** A model controlling your computer carries risk. Nanodive shows a pointer before each action, has a stop shortcut and a step limit, but a model can still make mistakes. Watch it.
+
+## Project layout
+
+```
+ui/          the bar and the settings window (plain HTML, CSS and JS, no build step)
+src-tauri/   the app: agent loop, providers, screen, input, voice, mobile control
+docs/        screenshots
+```
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Good first areas: testing on Windows and Linux, new providers, and translations.
+
+If Nanodive is useful to you, a star helps other people find it.
+
+## Related projects
+
+Other open-source projects in this space, worth a look: [freefall](https://github.com/search?q=freefall&type=repositories), [opensky](https://github.com/search?q=opensky&type=repositories), [open-skydive](https://github.com/search?q=open-skydive&type=repositories), [DeskDive](https://github.com/search?q=DeskDive&type=repositories).
+
+## License
+
+[MIT](LICENSE). Provider logos are trademarks of their owners and are used only to identify each provider.

@@ -1,0 +1,6 @@
+[resolver]
+incompatible-rust-versions = "fallback"
+
+# whisper.cpp uses std::filesystem, which needs macOS 10.15 or later.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "10.15"

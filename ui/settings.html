@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nanodive Settings</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="settings">
+<nav>
+  <div class="brand"><img src="icons/app.svg" alt="">Nanodive</div>
+  <button data-tab="models" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Model</span></button>
+  <button data-tab="voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Voice</span></button>
+  <button data-tab="remote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Mobile control</span></button>
+  <button data-tab="look"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.2"/><circle cx="12" cy="7.500" r="1.2"/><circle cx="16" cy="10" r="1.2"/><path d="M12 21c-1.500 0-2-1-2-2s1-1.500 1-2.500-1-1.500-1-2.500 1-2 2-2h3"/></svg><span>Appearance</span></button>
+  <button data-tab="shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><span>Shortcuts</span></button>
+  <button data-tab="permissions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.9-8 9-4.8-1.100-8-4.500-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Permissions</span></button>
+  <button data-tab="general"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>General</span></button>
+  <div class="ver" id="ver"></div>
+</nav>
+<main>
+  <div id="onboard" hidden>
+    <div id="ob-dots"></div>
+    <div class="grow"><div id="ob-title"></div><div id="ob-text"></div></div>
+    <button class="btn ghost" id="ob-skip">Skip setup</button>
+    <button class="btn" id="ob-back">Back</button>
+    <button class="btn primary" id="ob-next">Next</button>
+  </div>
+  <section id="tab-models">
+    <h1>Model</h1>
+    <p class="lead">Nanodive works with any model that can read a screenshot. Run one on this computer, or use a cloud provider with your own key.</p>
+    <h2>On this computer</h2>
+    <div class="grid" id="grid-local"></div>
+    <h2>A plan you already pay for</h2>
+    <div class="grid" id="grid-plan"></div>
+    <h2>Cloud, with an API key</h2>
+    <div class="grid" id="grid-cloud"></div>
+    <div class="panel" id="prov-form" hidden>
+      <div class="field" id="f-key"><label for="p-key">API key</label>
+        <div class="with-btn"><input id="p-key" type="password" autocomplete="off" spellcheck="false"><button class="btn ghost" id="p-getkey">Get a key</button></div></div>
+      <div class="field" id="f-base"><label for="p-base" id="p-base-label">Base URL</label><input id="p-base" type="text" spellcheck="false"></div>
+      <div class="field" id="f-model"><label for="p-model">Model</label>
+        <div class="with-btn"><input id="p-model" type="text" spellcheck="false" placeholder="Search or type a model id">
+        <button class="btn" id="p-refresh">Refresh</button><button class="btn primary" id="p-test">Test</button></div></div>
+      <div id="p-model-list" hidden></div>
+      <div class="field" id="f-pull" hidden><label for="p-pull">Download</label>
+        <div class="with-btn"><input id="p-pull" type="text" spellcheck="false" placeholder="A vision model name from ollama.com/library"><button class="btn" id="p-pull-go">Pull</button></div></div>
+      <div class="bar" id="pull-bar" hidden><div></div></div>
+      <div class="msg" id="p-msg"></div>
+    </div>
+  </section>
+
+  <section id="tab-voice" hidden>
+    <h1>Voice</h1>
+    <p class="lead">Click the microphone in the bar, speak, and click again. Your speech becomes the command.</p>
+    <div class="seg" id="stt-mode">
+      <button data-v="local">On this computer</button><button data-v="api">Provider API</button><button data-v="off">Off</button>
+    </div>
+    <div id="stt-local">
+      <h2>Whisper models</h2>
+      <div class="panel" id="whisper-list"></div>
+      <p class="hint">Models are downloaded from Hugging Face and stay on this computer. Audio is never sent anywhere in this mode.</p>
+    </div>
+    <div id="stt-api" hidden>
+      <div class="panel">
+        <div class="field"><label for="stt-prov">Provider</label><select id="stt-prov"></select></div>
+        <div class="field"><label for="stt-model">Model</label><input id="stt-model" type="text" spellcheck="false"></div>
+      </div>
+      <p class="hint">Uses the provider's key and base URL from the Model tab. Your recording is sent to that provider.</p>
+    </div>
+    <div class="panel" id="stt-common">
+      <div class="field"><label for="stt-lang">Language</label><input id="stt-lang" type="text" spellcheck="false" placeholder="auto, or a code such as en, ar, fr, es"></div>
+      <div class="field"><label for="stt-mic">Microphone</label><select id="stt-mic"></select></div>
+      <div class="field"><label>Try it</label><div class="with-btn"><button class="btn" id="mic-test">Record 4 seconds</button><span id="mic-wave"></span><span class="hint" id="mic-out" style="align-self:center"></span></div></div>
+    </div>
+  </section>
+
+  <section id="tab-remote" hidden>
+    <h1>Mobile control</h1>
+    <p class="lead">Watch this computer and tell it what to do from your phone or any browser, by typing or talking. It runs through Nanodive Cloud: free for 15 minutes a day, unlimited on Pro.</p>
+    <div class="panel" id="acct-out">
+      <div class="field"><label for="acct-email">Email</label><input id="acct-email" type="text" autocomplete="username" spellcheck="false"></div>
+      <div class="field"><label for="acct-pass">Password</label>
+        <div class="with-btn"><input id="acct-pass" type="password" autocomplete="current-password"><button class="btn primary" id="acct-in">Sign in</button></div></div>
+      <div class="hint">No account yet? <span class="link" data-site="signup">Create one</span> · <span class="link" data-site="pricing">See plans</span> · <span class="link" data-site="forgot">Forgot password</span></div>
+      <div class="msg" id="acct-msg"></div>
+    </div>
+    <div class="panel" id="acct-in-panel" hidden>
+      <div class="rowline"><div class="grow"><div class="title" id="acct-who"></div><div class="sub" id="acct-plan"></div></div>
+        <button class="btn ghost" id="acct-out-btn">Sign out</button></div>
+      <div class="rowline"><div class="grow"><div class="title">Allow mobile control</div><div class="sub" id="remote-state">Off</div></div>
+        <label class="switch"><input type="checkbox" id="remote-on"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Open on your phone</div><div class="sub" id="remote-url"></div></div>
+        <button class="btn" id="remote-copy">Copy address</button></div>
+    </div>
+    <p class="hint">While mobile control is on, the bar shows a REMOTE badge. Screen frames and step text go to Nanodive Cloud and on to the browser you signed in from; nothing listens on your network.</p>
+    <details class="hint"><summary>Advanced</summary>
+      <div class="panel"><div class="field"><label for="remote-server">Server</label><input id="remote-server" type="text" spellcheck="false"></div></div>
+    </details>
+  </section>
+
+  <section id="tab-look" hidden>
+    <h1>Appearance</h1>
+    <p class="lead">Make Nanodive look and behave the way you like.</p>
+    <h2>The bar</h2>
+    <div class="panel">
+      <div class="rowline"><div class="grow"><div class="title">Colour</div><div class="sub">Accent of the bar and the round button.</div></div><input type="color" id="ui-accent"></div>
+      <div class="rowline"><div class="grow"><div class="title">Round button size</div><div class="sub" id="ui-orb-label"></div></div><input type="range" id="ui-orb" min="36" max="96" step="2"></div>
+      <div class="rowline"><div class="grow"><div class="title">Hide the bar</div><div class="sub">Work with shortcuts only. A small pill at the bottom of the screen shows what Nanodive is doing, and results still pop up.</div></div>
+        <label class="switch"><input type="checkbox" id="ui-hide"><span></span></label></div>
+    </div>
+    <h2>The pointer</h2>
+    <p class="hint">Marks the spot on screen just before Nanodive clicks, drags or scrolls there.</p>
+    <div class="panel">
+      <div class="rowline"><div class="grow"><div class="title">Style</div></div>
+        <div class="seg" id="ui-ptr-style"><button data-v="ring">Ring</button><button data-v="arrow">Arrow</button><button data-v="dot">Dot</button><button data-v="none">None</button></div></div>
+      <div class="rowline"><div class="grow"><div class="title">Colour</div></div><input type="color" id="ui-ptr-color"></div>
+      <div class="rowline"><div class="grow"><div class="title">Size</div><div class="sub" id="ui-ptr-label"></div></div><input type="range" id="ui-ptr-size" min="16" max="96" step="2"></div>
+      <div class="rowline"><div class="grow"><div class="title">Preview</div><div class="sub">Shows the pointer in the middle of the screen.</div></div><button class="btn" id="ui-ptr-test">Show it</button></div>
+    </div>
+  </section>
+
+  <section id="tab-shortcuts" hidden>
+    <h1>Shortcuts</h1>
+    <p class="lead">These work from any app. Click a shortcut, then press the keys you want. Use at least one of <span id="mods-hint"></span> so it does not get in the way of typing.</p>
+    <div class="panel" id="hotkey-list"></div>
+    <div class="msg" id="hotkey-msg"></div>
+    <p class="hint">Inside the bar: <kbd>Enter</kbd> runs the task, <kbd>Esc</kbd> stops it or folds the bar away.</p>
+  </section>
+
+  <section id="tab-permissions" hidden>
+    <h1>Permissions</h1>
+    <p class="lead" id="perm-lead">macOS asks before an app may see the screen or control the mouse and keyboard. Grant these to Nanodive, then reopen it.</p>
+    <div class="panel" id="perm-list"></div>
+    <div class="msg" id="perm-msg"></div>
+  </section>
+
+  <section id="tab-general" hidden>
+    <h1>General</h1>
+    <div class="panel">
+      <div class="rowline"><div class="grow"><div class="title">Dry run</div><div class="sub">Show the next action without clicking or typing anything.</div></div>
+        <label class="switch"><input type="checkbox" id="dry-run"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Show the bar in recordings</div><div class="sub">For demos and screen recordings. The model and remote viewers will see the bar too.</div></div>
+        <label class="switch"><input type="checkbox" id="show-capture"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Step limit</div><div class="sub">The most actions Nanodive takes for one task before it stops.</div></div>
+        <input id="max-steps" type="number" min="1" max="60" style="width:80px"></div>
+    </div>
+    <div class="panel"><div class="rowline"><div class="grow"><div class="title">Setup</div><div class="sub">Go through the first-run steps again: model, voice, permissions, shortcuts.</div></div><button class="btn" id="redo-setup">Run setup</button></div></div>
+    <h2>Instant commands</h2>
+    <p class="hint">These run at once, with no model: <b>scroll down</b>, <b>scroll up</b>, <b>new tab</b>, <b>close tab</b>, <b>next tab</b>, <b>copy</b>, <b>paste</b>, <b>undo</b>, <b>zoom in</b>, <b>press cmd+k</b>, <b>type hello</b>, <b>open Safari</b>, <b>open github.com</b>.</p>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="wave.js"></script>
+<script src="settings.js"></script>
+</body>
+</html>
