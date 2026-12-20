@@ -198,6 +198,8 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Go
 
 If Nanodive is useful to you, a star helps other people find it.
 
+Questions about accounts or mobile control: hello@nanodive.app.
+
 ## Nanodive compared
 
 How Nanodive differs from OpenAI Skydive and from [Freefall](https://github.com/walidboulanouar/freefall), the largest open-source alternative. The Skydive and Freefall columns come from their public pages in December 2026; check them for the current state.
