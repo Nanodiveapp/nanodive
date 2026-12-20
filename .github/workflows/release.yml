@@ -34,8 +34,23 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # whisper.cpp switches to Accelerate's "new LAPACK" functions whenever the
+          # macOS SDK has them, but they exist only on macOS 13.3 and later: on older
+          # Macs the app crashed on first speech. These flags keep the classic ones.
+          CFLAGS: ${{ startsWith(matrix.os, 'macos') && '-UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64' || '' }}
+          CXXFLAGS: ${{ startsWith(matrix.os, 'macos') && '-UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64' || '' }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Nanodive ${{ github.ref_name }}
           releaseDraft: true
           args: ${{ matrix.args }}
+      - name: Check the Mac app runs on older macOS
+        if: startsWith(matrix.os, 'macos')
+        shell: bash
+        run: |
+          bin=$(find src-tauri/target -path '*/release/nanodive' -type f | head -n 1)
+          echo "checking $bin"
+          if nm -um "$bin" | grep -E 'NEWLAPACK|\$ILP64'; then
+            echo "The app uses functions that do not exist before macOS 13.3." >&2
+            exit 1
+          fi
