@@ -85,10 +85,16 @@ Fold the bar down to one round button. A small pill shows what Nanodive is doing
 
 ## Install
 
-From a terminal on macOS or Linux (no sudo):
+From a terminal, on macOS or Linux (no sudo):
 
 ```bash
 curl -fsSL https://nanodive.app/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://nanodive.app/install.ps1 | iex
 ```
 
 Or download the latest build from [Releases](https://github.com/xindex2/nanodive/releases/latest). Then open it and follow the short setup: pick a model, set up voice, grant permissions.
