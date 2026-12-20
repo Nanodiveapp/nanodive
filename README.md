@@ -21,6 +21,12 @@ A lighter take on the idea behind Skydive and Freefall.
 
 </div>
 
+## Watch the tour
+
+<a href="docs/tour.mp4"><img src="docs/tour-poster.png" width="820" alt="Play the two-minute tour of Nanodive: what it does, how to set it up, and how to make it yours"></a>
+
+Two minutes, with sound: what it does, how to set it up, and how to make it yours. Click the picture to play.
+
 ## Why Nanodive
 
 Skydive showed what a computer-use agent on your desktop can do. Nanodive is the same idea, small enough to read and open enough to own:
