@@ -538,7 +538,17 @@ $("caption-more").addEventListener("click", () => { expanded = feed.hidden; rend
 $("caption-close").addEventListener("click", () => { if (!busy) clearAll(); else { expanded = false; render(); } });
 $("mic").addEventListener("click", toggleMic);
 $("stop").addEventListener("click", () => invoke("stop_task"));
-$("gear").addEventListener("click", () => invoke("open_settings"));
+// A new version: a red dot on the round button and on the gear.
+let updateReady = null;
+function showUpdate(latest) {
+  updateReady = latest;
+  $("mini-update").hidden = $("gear-update").hidden = !latest;
+  $("gear").title = latest ? `Nanodive ${latest} is ready: click to update` : "Settings";
+}
+listen("update-available", ({ payload }) => showUpdate(payload.latest));
+invoke("update_status").then((u) => { if (u.latest) showUpdate(u.latest); }).catch(() => {});
+$("mini-update").addEventListener("click", (e) => { e.stopPropagation(); invoke("open_update"); });
+$("gear").addEventListener("click", () => invoke(updateReady ? "open_update" : "open_settings"));
 $("orb").addEventListener("click", () => setMini(true));
 $("mini-open").addEventListener("click", () => setMini(false));
 

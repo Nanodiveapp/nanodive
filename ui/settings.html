@@ -15,7 +15,7 @@
   <button data-tab="look"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.2"/><circle cx="12" cy="7.500" r="1.2"/><circle cx="16" cy="10" r="1.2"/><path d="M12 21c-1.500 0-2-1-2-2s1-1.500 1-2.500-1-1.500-1-2.500 1-2 2-2h3"/></svg><span>Appearance</span></button>
   <button data-tab="shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><span>Shortcuts</span></button>
   <button data-tab="permissions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.9-8 9-4.8-1.100-8-4.500-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Permissions</span></button>
-  <button data-tab="general"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>General</span></button>
+  <button data-tab="general"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>General</span><span class="update-dot small" id="nav-update" hidden></span></button>
   <div class="ver" id="ver"></div>
 </nav>
 <main>
@@ -187,7 +187,9 @@
         <input id="max-steps" type="number" min="1" max="60" style="width:80px"></div>
     </div>
     <div class="panel"><div class="rowline"><div class="grow"><div class="title">Updates</div><div class="sub" id="update-status">Check whether a newer version of Nanodive is out.</div></div>
-      <button class="btn" id="update-check">Check for updates</button><button class="btn primary" id="update-install" hidden>Update now</button></div></div>
+      <button class="btn" id="update-check">Check for updates</button><button class="btn primary" id="update-install" hidden>Update now</button></div>
+      <div class="rowline"><div class="grow"><div class="title">Check automatically</div><div class="sub">Asks GitHub for the latest version number when Nanodive starts and every six hours. Nothing about you is sent. A red dot appears when a new version is ready.</div></div>
+        <label class="switch"><input type="checkbox" id="auto-update"><span></span></label></div></div>
     <div class="panel"><div class="rowline"><div class="grow"><div class="title">Setup</div><div class="sub">Go through the first-run steps again: model, voice, permissions, shortcuts.</div></div><button class="btn" id="redo-setup">Run setup</button></div></div>
     <h2>Instant commands</h2>
     <p class="hint">These run at once, with no model: <b>scroll down</b>, <b>scroll up</b>, <b>new tab</b>, <b>close tab</b>, <b>next tab</b>, <b>copy</b>, <b>paste</b>, <b>undo</b>, <b>zoom in</b>, <b>press cmd+k</b>, <b>type hello</b>, <b>open Safari</b>, <b>open github.com</b>.</p>

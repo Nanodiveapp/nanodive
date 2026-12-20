@@ -638,6 +638,16 @@ $("update-check").addEventListener("click", async () => {
     status.textContent = String(e);
   }
 });
+function showUpdateReady(latest) {
+  $("nav-update").hidden = !latest;
+  if (!latest) return;
+  $("update-status").textContent = `Version ${latest} is ready. You have ${S.version}.`;
+  $("update-install").textContent = S.os === "windows" ? "Open the download page" : "Update now";
+  $("update-install").hidden = false;
+}
+listen("update-available", ({ payload }) => showUpdateReady(payload.latest));
+$("auto-update").addEventListener("change", (e) => { S.config.auto_update_check = e.target.checked; save(); });
+
 $("update-install").addEventListener("click", async () => {
   $("update-install").disabled = true;
   try { $("update-status").textContent = await invoke("install_update"); } catch (e) { $("update-status").textContent = String(e); $("update-install").disabled = false; }
@@ -763,6 +773,8 @@ async function renderPermissions() {
 // ---- general ----------------------------------------------------------------
 
 function renderGeneral() {
+  $("auto-update").checked = S.config.auto_update_check;
+  invoke("update_status").then((u) => showUpdateReady(u.latest)).catch(() => {});
   $("dry-run").checked = S.config.dry_run;
   $("confirm-risky").checked = S.config.confirm_risky;
   $("background").checked = S.config.background;

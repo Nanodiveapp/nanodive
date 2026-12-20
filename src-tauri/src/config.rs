@@ -198,6 +198,8 @@ pub struct Config {
     pub background: bool,
     /// Hold the task while the user is moving the mouse.
     pub pause_on_input: bool,
+    /// Ask GitHub for a newer version at start and every few hours.
+    pub auto_update_check: bool,
     /// Read the notes in the memory folder before every request.
     pub memory: bool,
     /// Let Nanodive add lasting facts to memory.md by itself.
@@ -223,6 +225,7 @@ impl Default for Config {
             dry_run: false,
             confirm_risky: true,
             pause_on_input: true,
+            auto_update_check: true,
             memory: true,
             memory_learn: true,
             background: cfg!(target_os = "macos"),

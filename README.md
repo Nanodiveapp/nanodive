@@ -166,6 +166,7 @@ Each model step took one reply of 2 to 5 seconds. The two countdowns are the saf
 | Cloud model | Your task, screenshots, the title and address of the page in front, your memory notes if memory is on, and, in Background mode, the names of the controls in the front app or web page (never your other tabs) | The provider you chose |
 | Codex CLI or Claude Code | Your task and screenshots | OpenAI or Anthropic, through that program |
 | Provider transcription | Your recording | The provider you chose |
+| Update check (can be turned off) | Only a request for the latest version number | GitHub, at start and every six hours |
 | Mobile control on | Screen frames and step text | Nanodive Cloud, then the browser you signed in from. Not stored. |
 
 With a wake phrase or keep-listening, sound is turned into text on your computer; only text that was addressed to Nanodive, or said right after a request, is sent to your model. Instant commands such as "go to…" and "search for…" are recognised in English; in other languages the same request goes through your model.

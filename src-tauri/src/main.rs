@@ -84,6 +84,8 @@ pub struct AppState {
     /// The last few requests and how they ended, so a follow-up such as
     /// "now click the third one" is understood in context.
     pub recent: Mutex<Vec<(std::time::Instant, String, String)>>,
+    /// A newer version found on GitHub, waiting to be installed.
+    pub update: Mutex<Option<String>>,
     /// Counts microphone sessions, so the level meter of an earlier one stops.
     pub mic_session: std::sync::atomic::AtomicU64,
     /// Counts connection attempts, so an older one stops waiting when a newer one starts.
@@ -684,12 +686,9 @@ fn is_newer(latest: &str, current: &str) -> bool {
     version_parts(latest) > version_parts(current)
 }
 
-/// Asks GitHub for the latest release and says whether it is newer than this build.
-#[tauri::command]
-async fn check_update(state: State<'_, AppState>) -> Result<Value, String> {
-    let current = env!("CARGO_PKG_VERSION");
-    let response = state
-        .http
+/// The version number of the latest published release on GitHub.
+async fn latest_release(http: &reqwest::Client) -> Result<String, String> {
+    let response = http
         .get(RELEASES_API)
         .header("user-agent", "nanodive-updater")
         .header("accept", "application/vnd.github+json")
@@ -708,7 +707,43 @@ async fn check_update(state: State<'_, AppState>) -> Result<Value, String> {
     if latest.is_empty() {
         return Err("The latest release has no version number.".into());
     }
-    Ok(json!({"current": current, "latest": latest, "newer": is_newer(&latest, current), "can_install": cfg!(unix)}))
+    Ok(latest)
+}
+
+/// Remembers a newer version and tells every window, so the bar can show its dot.
+fn announce_update(app: &AppHandle, latest: &str) {
+    let state = app.state::<AppState>();
+    let mut known = state.update.lock().unwrap();
+    if known.as_deref() == Some(latest) {
+        return;
+    }
+    *known = Some(latest.to_string());
+    let _ = app.emit("update-available", json!({"latest": latest}));
+}
+
+/// Asks GitHub for the latest release and says whether it is newer than this build.
+#[tauri::command]
+async fn check_update(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = latest_release(&state.http).await?;
+    let newer = is_newer(&latest, current);
+    if newer {
+        announce_update(&app, &latest);
+    }
+    Ok(json!({"current": current, "latest": latest, "newer": newer, "can_install": cfg!(unix)}))
+}
+
+/// A newer version already found, if any.
+#[tauri::command]
+fn update_status(state: State<AppState>) -> Value {
+    json!({"latest": *state.update.lock().unwrap(), "current": env!("CARGO_PKG_VERSION")})
+}
+
+/// Opens Settings on the General tab, where the update button is.
+#[tauri::command]
+fn open_update(app: AppHandle) {
+    show_settings(&app);
+    let _ = app.emit("show-tab", "general");
 }
 
 /// Installs the latest release. On macOS and Linux the installer runs on its
@@ -942,18 +977,21 @@ fn main() {
                 decision: Mutex::new(None),
                 pairing: std::sync::atomic::AtomicU64::new(0),
                 mic_session: std::sync::atomic::AtomicU64::new(0),
+                update: Mutex::new(None),
                 recent: Mutex::new(Vec::new()),
             });
 
             let handle = app.handle().clone();
             let show = MenuItem::with_id(app, "show", "Show or hide Nanodive", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+            let update = MenuItem::with_id(app, "update", "Check for updates…", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Nanodive", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &settings, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &settings, &update, &quit])?;
             let mut tray = TrayIconBuilder::new().menu(&menu).tooltip("Nanodive").on_menu_event(|app, event| {
                 match event.id.as_ref() {
                     "show" => toggle_bubble(app),
                     "settings" => show_settings(app),
+                    "update" => open_update(app.clone()),
                     "quit" => app.exit(0),
                     _ => {}
                 }
@@ -962,6 +1000,26 @@ fn main() {
                 tray = tray.icon(icon.clone());
             }
             tray.build(app)?;
+
+            // Look for a newer version shortly after start, then every six hours.
+            let checker = handle.clone();
+            let tray_update = update.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                loop {
+                    let state = checker.state::<AppState>();
+                    let wanted = state.cfg.lock().unwrap().auto_update_check;
+                    if wanted {
+                        if let Ok(latest) = latest_release(&state.http).await {
+                            if is_newer(&latest, env!("CARGO_PKG_VERSION")) {
+                                let _ = tray_update.set_text(format!("Update to {latest}…"));
+                                announce_update(&checker, &latest);
+                            }
+                        }
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+                }
+            });
 
             // Another app may own a shortcut; the tray menu still works then.
             for warning in register_hotkeys(&handle) {
@@ -1003,6 +1061,8 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            update_status,
+            open_update,
             tip_seen,
             memory_get,
             memory_set,
