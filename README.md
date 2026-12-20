@@ -38,8 +38,10 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **Spoken replies** | Optional. The answer is read aloud with your computer's own voice: no key, no network. |
 | **20+ model providers** | Ollama, LM Studio, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks, Cerebras, Z.ai, Moonshot, Qwen, Hugging Face, LiteLLM, or any OpenAI-compatible endpoint. Model lists are read live from the provider. |
 | **Use the plan you already pay for** | With Codex CLI or Claude Code installed and signed in, Nanodive runs on your ChatGPT or Claude plan. No API key. |
+| **Just talk** | Nanodive hears when you stop talking and acts; no button to press. With hands-free on, the microphone opens again by itself, so you can keep giving the next instruction, even while it is still working. Say "stop" to stop. |
+| **Follow-ups** | "Now click the third one" works: Nanodive remembers what you asked in the last few minutes. |
 | **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |
-| **Instant commands** | "scroll down", "new tab", "press cmd+k", "type hello", "open Safari" run at once, without calling a model. |
+| **Instant commands** | "go to google", "search for red shoes", "scroll down", "new tab", "press cmd+k", "open Safari" run in under a second, without calling a model. |
 | **A pointer you can see** | A coloured pointer flies to the spot where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
 | **Your shortcuts** | Show, talk and stop each have a global shortcut you can change. Hide the bar completely and work with shortcuts only. |
 | **Background mode** (macOS) | Nanodive reads the front app's buttons and fields and presses them directly. Your own pointer does not move, nothing is aimed by pixel, and it falls back to the pointer for apps that do not describe their controls. |
@@ -125,16 +127,28 @@ Default shortcuts: <kbd>⌥</kbd><kbd>Space</kbd> show or hide, <kbd>⌥</kbd><k
 
 ## Speed
 
-Each round costs one model reply plus about half a second of Nanodive's own time. Two things keep the number of rounds low: listed controls are pressed directly, and several actions travel in one reply.
+Simple requests never reach a model. Everything else costs one model reply where it can: listed controls are pressed directly, several actions travel in one reply, and a one-step request is done and reported in the same reply.
 
-Measured on an Intel MacBook Pro with a scripted model that answers in 0.5 s: "open Calculator, press 1 2 8 × 4 =, report the answer" is 7 actions in 3 model replies and takes 6.1 s end to end. With one action per reply and pixel clicks, the same job took about 19 s. With a real model, add its own reply time for each of the 3 replies. The step list in the bar shows the thinking time of every reply, so you can see what your model costs.
+A real run, spoken-style, one request after another (Intel MacBook Pro, Firefox, `google/gemini-3.8-flash` through OpenRouter, a local test site for the form):
+
+| Said | What happened | Time |
+|---|---|---|
+| "go to google" | Opened Google. No model. | 0.9 s |
+| "now search for nanodive open source desktop agent" | Opened the results. No model. | 0.9 s |
+| "now click on the third result" | Pressed the third link. | 6.4 s |
+| "ok go to localhost:8899" | Opened the test site. No model. | 0.9 s |
+| "open register" | Pressed the Register link. | 3.3 s |
+| "fill out the form: my name is Sam Lee, my email is … and the password is …" | Filled three fields in one reply. | 10.1 s, 5 of them the password countdown |
+| "now create the account" | Pressed Create account. | 9.2 s, 5 of them the send countdown |
+
+Each model step took one reply of 2 to 5 seconds. The two countdowns are the safety pause before entering a password and before submitting; turn them off in Settings, General if you prefer speed. Your numbers depend on your model: the step list in the bar shows the thinking time of every reply.
 
 ## What leaves your computer
 
 | Setup | Sent | To |
 |---|---|---|
 | Local model (Ollama, LM Studio) + local Whisper | Nothing | |
-| Cloud model | Your task, screenshots and, in Background mode, the names of the front app's controls | The provider you chose |
+| Cloud model | Your task, screenshots and, in Background mode, the names of the controls in the front app or web page (never your other tabs) | The provider you chose |
 | Codex CLI or Claude Code | Your task and screenshots | OpenAI or Anthropic, through that program |
 | Provider transcription | Your recording | The provider you chose |
 | Mobile control on | Screen frames and step text | Nanodive Cloud, then the browser you signed in from. Not stored. |

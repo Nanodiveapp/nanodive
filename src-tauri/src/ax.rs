@@ -19,6 +19,8 @@ pub struct Element {
 /// The controls of the front app's focused window, as they were when read.
 pub struct Tree {
     pub app: String,
+    /// The controls are those of a web page, not of the app around it.
+    pub web: bool,
     pub items: Vec<Element>,
 }
 
@@ -195,6 +197,19 @@ mod mac {
         }
     }
 
+    /// The page shown in a browser window, if this is one: the largest web area in it.
+    fn web_area(el: &Ref, depth: usize, visits: &mut usize) -> Option<Ref> {
+        *visits += 1;
+        if depth > 12 || *visits > 600 {
+            return None;
+        }
+        if text(el.0, "AXRole").as_deref() == Some("AXWebArea") {
+            let (w, h) = pair(el.0, "AXSize", AX_SIZE)?;
+            return (w > 200.0 && h > 150.0).then(|| Ref(unsafe { CFRetain(el.0) }));
+        }
+        children(el.0, "AXChildren").iter().find_map(|kid| web_area(kid, depth + 1, visits))
+    }
+
     /// The process id and name of the app in front, unless it is this app.
     fn front_app() -> Option<(i32, String)> {
         use objc2::{class, msg_send, runtime::AnyObject};
@@ -231,10 +246,23 @@ mod mac {
         }
         // A busy app must not hold the agent up.
         unsafe { AXUIElementSetMessagingTimeout(root.0, 0.25) };
+        // Chrome, Edge and Electron apps describe their pages only once asked.
+        let ask = CFString::new("AXManualAccessibility");
+        unsafe { AXUIElementSetAttributeValue(root.0, ask.as_concrete_TypeRef(), kCFBooleanTrue as CFTypeRef) };
+        // Firefox waits for the older signal that an assistive tool is running.
+        if app.to_lowercase().contains("firefox") {
+            let ask = CFString::new("AXEnhancedUserInterface");
+            unsafe { AXUIElementSetAttributeValue(root.0, ask.as_concrete_TypeRef(), kCFBooleanTrue as CFTypeRef) };
+        }
         let window = attr(root.0, "AXFocusedWindow").or_else(|| attr(root.0, "AXMainWindow")).or_else(|| children(root.0, "AXWindows").into_iter().next())?;
         let mut w = Walk { items: Vec::new(), visits: 0, deadline: Instant::now() + Duration::from_millis(450) };
-        walk(window, 0, &mut w);
-        (!w.items.is_empty()).then_some(Tree { app, items: w.items })
+        // In a browser only the page itself is read. The tab strip, bookmarks
+        // and address bar name other things the person has open, which are
+        // none of the model's business.
+        let page = web_area(&window, 0, &mut 0);
+        let web = page.is_some();
+        walk(page.unwrap_or(window), 0, &mut w);
+        (!w.items.is_empty()).then_some(Tree { app, web, items: w.items })
     }
 
     impl Element {
@@ -294,7 +322,7 @@ mod tests {
 
     #[test]
     fn an_empty_tree_describes_nothing() {
-        let tree = Tree { app: "Test".into(), items: Vec::new() };
+        let tree = Tree { app: "Test".into(), web: false, items: Vec::new() };
         assert_eq!(tree.describe(), "");
         assert!(tree.get(0).is_none() && tree.get(1).is_none());
     }

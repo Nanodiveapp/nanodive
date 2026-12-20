@@ -185,7 +185,10 @@ function renderModelList() {
     box.replaceChildren(el("div", "none", `No model matches "${$("p-model").value.trim()}". You can still use it as typed.`));
     return;
   }
+  // A half-typed name is not a model: say so, or tasks fail later with no clear reason.
+  const warn = typed && !chosen ? [el("div", "none warn", `"${$("p-model").value.trim()}" is not a full model id. Pick one below.`)] : [];
   box.replaceChildren(
+    ...warn,
     ...shown.slice(0, 400).map((m) => {
       const row = el("button", m === current ? "on" : "", m);
       row.addEventListener("click", () => {
@@ -271,6 +274,7 @@ async function renderVoice() {
   $("stt-api").hidden = stt.mode !== "api";
   $("stt-common").hidden = stt.mode === "off";
   $("stt-lang").value = stt.language === "auto" ? "" : stt.language;
+  $("stt-hands").checked = stt.hands_free;
   $("stt-model").value = stt.api_model;
   $("stt-prov").replaceChildren(
     ...S.providers.filter((p) => p.kind === "openai").map((p) => Object.assign(el("option", null, p.name), { value: p.id, selected: p.id === stt.api_provider }))
@@ -328,6 +332,7 @@ async function renderWhisper() {
 document.querySelectorAll("#stt-mode button").forEach((b) =>
   b.addEventListener("click", () => { S.config.stt.mode = b.dataset.v; save(); renderVoice(); })
 );
+$("stt-hands").addEventListener("change", (e) => { S.config.stt.hands_free = e.target.checked; save(); });
 $("stt-lang").addEventListener("input", (e) => { S.config.stt.language = e.target.value.trim().toLowerCase() || "auto"; save(); });
 $("stt-model").addEventListener("input", (e) => { S.config.stt.api_model = e.target.value.trim(); save(); });
 $("stt-prov").addEventListener("change", (e) => { S.config.stt.api_provider = e.target.value; save(); });

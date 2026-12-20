@@ -13,6 +13,7 @@ mod quick;
 mod remote;
 mod screen;
 mod stt;
+mod vad;
 
 use config::{Config, ProviderCfg};
 use serde_json::{json, Value};
@@ -79,6 +80,11 @@ pub struct AppState {
     pub remote_status: Mutex<Value>,
     /// Registered global shortcuts and what each one does.
     pub hotkeys: Mutex<Vec<(Shortcut, &'static str)>>,
+    /// The last few requests and how they ended, so a follow-up such as
+    /// "now click the third one" is understood in context.
+    pub recent: Mutex<Vec<(std::time::Instant, String, String)>>,
+    /// Counts microphone sessions, so the level meter of an earlier one stops.
+    pub mic_session: std::sync::atomic::AtomicU64,
     /// Counts connection attempts, so an older one stops waiting when a newer one starts.
     pub pairing: std::sync::atomic::AtomicU64,
     /// A question the bar is showing (go ahead or not), waiting for its answer.
@@ -231,6 +237,9 @@ fn run_task(app: AppHandle, text: String) -> Result<(), String> {
     if text.is_empty() {
         return Err("Say or type what you want done.".into());
     }
+    if std::env::var("NANODIVE_TRACE").is_ok() {
+        eprintln!("TRACE task: {text:?}");
+    }
     tauri::async_runtime::spawn(agent::run(app, text, "local"));
     Ok(())
 }
@@ -258,24 +267,58 @@ fn list_mics() -> Vec<String> {
 
 #[tauri::command]
 fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    open_mic(&app, &state)
+}
+
+fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
+    let app = app.clone();
     let mic = state.cfg.lock().unwrap().stt.mic.clone();
     state.recorder.start(&mic)?;
+    let session = state.mic_session.fetch_add(1, Ordering::SeqCst) + 1;
     // Feed the waveforms while the microphone is open.
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        while state.recorder.is_active() {
-            let _ = app.emit("mic-level", state.recorder.level());
+        // Listen for the end of speech, so nobody has to click to say "done".
+        let mut vad = vad::Vad::default();
+        while state.recorder.is_active() && state.mic_session.load(Ordering::SeqCst) == session {
+            let level = state.recorder.level();
+            let _ = app.emit("mic-level", level);
+            match vad.feed(level, 50) {
+                vad::Heard::Started => { let _ = app.emit("voice", "started"); }
+                vad::Heard::Ended => { let _ = app.emit("voice", "ended"); }
+                vad::Heard::Idle => { let _ = app.emit("voice", "idle"); }
+                vad::Heard::Nothing => {}
+            }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        let _ = app.emit("mic-level", -1.0);
+        // A newer session has its own meter; only the last one reports the microphone closed.
+        if state.mic_session.load(Ordering::SeqCst) == session {
+            let _ = app.emit("mic-level", -1.0);
+        }
     });
     Ok(())
 }
 
+/// Closes the microphone and throws the recording away.
 #[tauri::command]
-async fn stop_listening(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+fn cancel_listening(state: State<AppState>) {
+    let _ = state.recorder.stop();
+}
+
+#[tauri::command]
+async fn stop_listening(app: AppHandle, state: State<'_, AppState>, reopen: Option<bool>) -> Result<String, String> {
     let samples = state.recorder.stop()?;
-    stt::transcribe(&app, samples).await
+    // Hands-free: open the microphone again before the slow part, so words
+    // said while this recording is being read are not lost.
+    if reopen == Some(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        let _ = open_mic(&app, &state);
+    }
+    let heard = stt::transcribe(&app, samples).await;
+    if std::env::var("NANODIVE_TRACE").is_ok() {
+        eprintln!("TRACE heard: {heard:?}");
+    }
+    heard
 }
 
 #[tauri::command]
@@ -824,6 +867,8 @@ fn main() {
                 speech: Mutex::new(None),
                 decision: Mutex::new(None),
                 pairing: std::sync::atomic::AtomicU64::new(0),
+                mic_session: std::sync::atomic::AtomicU64::new(0),
+                recent: Mutex::new(Vec::new()),
             });
 
             let handle = app.handle().clone();
@@ -884,6 +929,7 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            cancel_listening,
             pair_start,
             pair_cancel,
             check_update,

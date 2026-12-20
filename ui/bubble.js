@@ -192,36 +192,103 @@ async function submit(text) {
   }
 }
 
-async function toggleMic() {
-  if (busy) return;
-  if (!listening) {
-    try {
-      await invoke("start_listening");
-      listening = true;
-      shell.classList.add("listening");
-      q.placeholder = "Listening… click the mic or press Enter when done";
-    } catch (e) {
-      clearAll();
-      showError(String(e));
-    }
-    return;
+// ---- voice ------------------------------------------------------------------
+// The microphone closes by itself when you stop talking. In hands-free mode
+// it opens again at once, so the next request can follow without a click,
+// even while the last one is still being carried out.
+
+let handsFree = false;      // the setting
+let handsOn = false;        // a hands-free session is running
+let speaking = false;       // speech has started in this recording
+let queued = null;          // said while busy: runs next
+// What speech recognition makes of a silent or noisy recording.
+const JUNK = /^[\s\W]*(\[[^\]]*\]|\([^)]*\)|you|thank you|thanks for watching|bye)?[\s\W]*$/i;
+const STOP_WORDS = /^(stop|stop it|cancel|cancel that|never ?mind|wait)[.!]?$/i;
+
+async function startListening() {
+  if (listening) return true;
+  try {
+    await invoke("start_listening");
+  } catch (e) {
+    handsOn = false;
+    showError(String(e));
+    return false;
   }
+  listening = true;
+  speaking = false;
+  shell.classList.add("listening");
+  q.placeholder = handsOn ? "Listening… just talk. Click the mic to stop." : "Listening… it sends when you stop talking";
+  return true;
+}
+
+function closeMic() {
   listening = false;
+  speaking = false;
   shell.classList.remove("listening");
   q.placeholder = IDLE_HINT;
-  clearAll();
-  shell.classList.add("busy");
-  caption("Transcribing", "working");
-  try {
-    const text = await invoke("stop_listening");
-    caption("");
-    shell.classList.remove("busy");
-    await submit(text);
-  } catch (e) {
-    shell.classList.remove("busy");
-    showError(String(e));
-  }
 }
+
+/// Ends the recording, turns it into text and acts on it. In a hands-free
+/// session the microphone is open again before the text is ready.
+async function finishListening() {
+  if (!listening) return;
+  const again = handsOn;
+  if (!again) closeMic();
+  speaking = false;
+  const idle = !busy;
+  if (idle && !again) { shell.classList.add("busy"); caption("Transcribing", "working"); }
+  let text = "";
+  try {
+    text = (await invoke("stop_listening", { reopen: again })).trim();
+  } catch (e) {
+    // In a hands-free session a recording with nothing in it is not worth a message.
+    if (!again) { shell.classList.remove("busy"); return showError(String(e)); }
+  }
+  if (idle && !again) { shell.classList.remove("busy"); if (!busy) caption(""); }
+  if (!text || JUNK.test(text)) return;
+  if (!busy) return submit(text);
+  // Said while a task is running: "stop" stops it, anything else goes next.
+  if (STOP_WORDS.test(text)) return invoke("stop_task");
+  queued = text;
+  toastNext(text);
+}
+
+function toastNext(text) {
+  $("caption-text").textContent = `Next: ${text}`;
+  render();
+}
+
+/// The mic button and the voice shortcut.
+async function toggleMic() {
+  if (listening) {
+    handsOn = false;
+    if (speaking) return finishListening();
+    closeMic();
+    invoke("cancel_listening");
+    return;
+  }
+  if (busy && !handsFree) return;
+  handsOn = handsFree;
+  if (!busy) clearAll();
+  startListening();
+}
+
+listen("voice", ({ payload }) => {
+  if (!listening) return;
+  if (payload === "started") speaking = true;
+  else if (payload === "ended") finishListening();
+  else if (payload === "idle") {
+    if (handsOn) {
+      // Drop the silence recorded so far and keep waiting.
+      closeMic();
+      invoke("cancel_listening").then(startListening);
+    } else {
+      closeMic();
+      invoke("cancel_listening");
+      caption("I didn't hear anything.", "error", 4000);
+    }
+  }
+});
 
 async function needsSetup() {
   const state = await invoke("get_state");
@@ -236,6 +303,13 @@ async function needsSetup() {
   expanded = true;
   add(card);
   reveal();
+}
+
+function runQueued() {
+  if (!queued) return;
+  const text = queued;
+  queued = null;
+  setTimeout(() => submit(text), 60);
 }
 
 listen("agent", ({ payload: ev }) => {
@@ -285,12 +359,14 @@ listen("agent", ({ payload: ev }) => {
       add(el("div", "card done", ev.message));
       if (ev.seconds != null && stepCount) add(el("div", "card status plain", `${stepCount} action${stepCount === 1 ? "" : "s"} in ${ev.seconds} s`));
       caption(ev.message, "done", readTime(ev.message));
+      runQueued();
       break;
     case "error":
       endAsk();
       setBusy(false);
       add(el("div", "card error", ev.message));
       showError(ev.message);
+      runQueued();
       break;
   }
 });
@@ -299,6 +375,7 @@ listen("remote", ({ payload }) => { $("live").hidden = payload.state !== "online
 listen("config", async () => {
   const state = await invoke("get_state");
   hiddenMode = state.config.ui.hide_bubble;
+  handsFree = state.config.stt.hands_free;
   showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   render();
@@ -355,6 +432,7 @@ window.addEventListener("resize", rememberGeometry);
 invoke("remote_info").then((info) => { $("live").hidden = info.status.state !== "online"; });
 invoke("get_state").then((state) => {
   hiddenMode = state.config.ui.hide_bubble;
+  handsFree = state.config.stt.hands_free;
   showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   setMini(state.config.bubble.mini);

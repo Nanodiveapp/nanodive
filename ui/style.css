@@ -341,3 +341,5 @@ body.settings {
 
 .pair-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 24px; font-weight: 800; letter-spacing: 0.12em; padding: 6px 14px; border-radius: 12px; background: var(--sun, #ffd84d); border: 2px solid var(--ink, #1b1f2a); box-shadow: 3px 3px 0 var(--ink, #1b1f2a); color: var(--ink, #1b1f2a); user-select: text; -webkit-user-select: text; }
 .settings details.hint > .field:first-of-type { margin-top: 12px; }
+
+#p-model-list .none.warn { color: var(--bad); font-weight: 600; }

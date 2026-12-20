@@ -98,20 +98,32 @@ pub fn parse_action(reply: &str) -> Result<Action, String> {
     parse_actions(reply).map(|mut list| list.remove(0))
 }
 
-fn system_prompt(w: u32, h: u32) -> String {
+/// Models differ in how they name a point. Most use the pixels of the image
+/// they were sent; Gemini models answer on a grid of 0 to 1000 each way.
+fn uses_grid(provider: &providers::Resolved) -> bool {
+    provider.spec.id == "gemini" || provider.model.to_lowercase().contains("gemini")
+}
+
+fn system_prompt(w: u32, h: u32, grid: bool) -> String {
+    let space = if grid {
+        "a screenshot of the screen as it is now. Give every x and y on a grid that runs from 0 to 1000 across the screenshot and 0 to 1000 down it, with the origin at the top left".to_string()
+    } else {
+        format!("a screenshot of the screen as it is now ({w}x{h} pixels, origin at the top left)")
+    };
+    let unit = if grid { "on the 0 to 1000 grid" } else { "pixel coordinates in the screenshot" };
     format!(
-        r#"You are Nanodive, an agent that operates the user's computer for them. Each turn you receive the task, the actions taken so far, and a screenshot of the screen as it is now ({w}x{h} pixels, origin at the top left).
+        r#"You are Nanodive, an agent that operates the user's computer for them. Each turn you receive the task, the actions taken so far, and {space}.
 
 Reply with one JSON object and nothing else, for example:
 {{"thought":"The search field is at the top.","action":"click","x":640,"y":52}}
 
 Actions:
 - press: id (presses a control from the numbered list, when one is given: exact, and the fastest way to act)
-- set: id, text (replaces the text of a listed field)
-- click, double_click, right_click: x, y (pixel coordinates in the screenshot; for things that are not in the list)
+- set: id, text (replaces the text of a listed field; use it for every field of a form, one "set" per field)
+- click, double_click, right_click: x, y ({unit}; for things that are not in the list)
 - move: x, y (hover without clicking, to reveal a menu or tooltip)
 - drag: x, y (start) and x2, y2 (end), for sliders, moving files or windows, and selecting
-- type: text (typed into the focused field; add x, y to click a field first)
+- type: text (typed into the focused field; add x, y to click a field first, always when a form has more than one field)
 - key: keys (for example "enter", "cmd+t", "ctrl+shift+p")
 - scroll: dy (positive scrolls down; 5 is about half a screen), optional x, y to scroll a specific panel
 - open: app (an application name or a web address)
@@ -121,9 +133,11 @@ Actions:
 
 To save time, when the next few actions do not depend on seeing the result of the one before (pressing several listed controls, clicking a field then typing then pressing enter), reply with several at once:
 {{"thought":"Enter the sum.","actions":[{{"action":"press","id":3}},{{"action":"press","id":7}},{{"action":"key","keys":"enter"}}]}}
-At most 6, and never put "done" in a list unless nothing needs checking. Otherwise reply with one action.
+At most 6. When the request is one direct thing ("click the third result", "open the menu", "press play") or a form to fill in from details the user gave, do it and end the same list with "done", so the user is not kept waiting for a second look:
+{{"thought":"The third result is the Wikipedia link.","actions":[{{"action":"click","x":350,"y":575}},{{"action":"done","say":"Opened the third result."}}]}}
+Leave "done" out only when you must see the result to know what to do next. Otherwise reply with one action.
 Prefer listed controls, "open" and keyboard shortcuts to hunting for icons by pixel. Click the centre of a control, not its edge. Each past action says whether the screen changed afterwards: if it did not, the action missed, so do something different instead of repeating it. Look at the screenshot before deciding, and answer with "done" as soon as the task is complete or the answer is visible; do not keep exploring.
-Never type passwords or payment details, and never confirm a purchase, a payment, sending a message, or deleting something unless the task explicitly says to; use "ask" instead.
+Never invent or look for passwords or payment details. Type one only when the user gave it to you in the task itself, and mark that action "risk":"password". Never confirm a purchase, a payment, sending a message, or deleting something unless the task explicitly says to; use "ask" instead.
 When the task does say to, add "risk" to that action: "send" (sends or posts something, submits a form), "delete" (removes something), "pay" (spends money) or "password" (types a secret). The user gets a few seconds to cancel it.
 Operating system: {os}."#,
         os = std::env::consts::OS
@@ -133,7 +147,14 @@ Operating system: {os}."#,
 /// What kind of harm an action could do, if any: "send", "delete", "pay" or
 /// "password". The model's own flag counts, and so do the words it used and
 /// the keys it wants to press, so a model that forgets the flag is still caught.
+#[cfg(test)]
 pub fn risk_of(a: &Action) -> Option<&'static str> {
+    risk_in(a, true)
+}
+
+/// `whole_reply` says the thought describes this action alone. In a list of
+/// actions the thought covers all of them, so it cannot be held against one.
+pub fn risk_in(a: &Action, whole_reply: bool) -> Option<&'static str> {
     const KINDS: [&str; 4] = ["send", "delete", "pay", "password"];
     if let Some(kind) = KINDS.iter().find(|k| a.risk.eq_ignore_ascii_case(k)) {
         return Some(kind);
@@ -152,7 +173,7 @@ pub fn risk_of(a: &Action) -> Option<&'static str> {
             return Some("delete");
         }
     }
-    let said = format!("{} {}", a.thought, a.target).to_lowercase();
+    let said = format!("{} {}", if whole_reply { a.thought.as_str() } else { "" }, a.target).to_lowercase();
     let words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
     if any(&["password", "passcode", "passphrase"]) {
@@ -295,6 +316,14 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
     let started = std::time::Instant::now();
     let result = run_inner(&app, &task, source).await;
     let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
+    {
+        // Remember this request for a few minutes, for follow-ups.
+        let mut recent = state.recent.lock().unwrap();
+        let outcome = match &result { Ok(m) => m.clone(), Err(e) => format!("failed: {e}") };
+        recent.push((std::time::Instant::now(), task.clone(), outcome.chars().take(160).collect()));
+        let keep = recent.len().saturating_sub(4);
+        recent.drain(..keep);
+    }
     state.running.store(false, Ordering::SeqCst);
     match result {
         Ok(message) => {
@@ -323,11 +352,23 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         if cfg.dry_run {
             return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
         }
-        execute(app, &action, None, None).await?;
-        return Ok("Done.".into());
+        match execute(app, &action, None, None).await {
+            Ok(()) => return Ok("Done.".into()),
+            // "open register" is not an app: let the model find it on screen instead.
+            Err(_) if action.action == "open" => {}
+            Err(e) => return Err(e),
+        }
     }
 
     let provider = providers::resolve(&cfg, &cfg.provider)?;
+    // People talk in follow-ups ("now click the third one"). What they asked
+    // in the last few minutes tells the model what "the third one" is about.
+    let earlier = {
+        let recent = state.recent.lock().unwrap();
+        let lines: Vec<String> = recent.iter().filter(|(at, _, _)| at.elapsed() < Duration::from_secs(300)).map(|(_, asked, ended)| format!("- \"{asked}\" -> {ended}")).collect();
+        if lines.is_empty() { String::new() } else { format!("Earlier requests in this conversation, already handled:\n{}\n\n", lines.join("\n")) }
+    };
+    let grid = uses_grid(&provider);
     let mut history: Vec<String> = Vec::new();
     // What the screen looked like before the last action, and how often the
     // same action has now failed to change it.
@@ -371,20 +412,30 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let look_ms = look.elapsed().as_millis() as u64;
         let b64 = base64::engine::general_purpose::STANDARD.encode(&shot.jpeg);
         let past = if history.is_empty() { "none yet".to_string() } else { history.join("\n") };
+        // A window that describes only a button or two (many browsers) is not worth listing.
+        let tree = tree.filter(|t| t.web || t.items.len() >= 3);
         let listed = match &tree {
             Some(t) => format!("\n\nControls of {} you can use by number with \"press\" and \"set\":\n{}", t.app, t.describe()),
             None => String::new(),
         };
-        let user = format!("Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
+        let user = format!("{earlier}Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
 
         emit(app, json!({"kind": "status", "state": "thinking"}));
         let think = std::time::Instant::now();
-        let system = system_prompt(shot.w, shot.h);
+        let system = system_prompt(shot.w, shot.h, grid);
+        // Turn grid answers into the same units as pixel answers.
+        let map = if grid { screen::Map { sx: shot.map.sx * shot.w as f64 / 1000.0, sy: shot.map.sy * shot.h as f64 / 1000.0, ..shot.map } } else { shot.map };
         let reply = tokio::select! {
             r = providers::chat(&state.http, &provider, &system, &user, Some(&b64)) => r?,
             _ = state.stop_signal.notified() => return Ok("Stopped.".into()),
         };
         let think_ms = think.elapsed().as_millis() as u64;
+        // For development: NANODIVE_TRACE=<folder> keeps what the model saw and said.
+        if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            let _ = std::fs::write(format!("{dir}/{stamp}.jpg"), &shot.jpeg);
+            let _ = std::fs::write(format!("{dir}/{stamp}.txt"), format!("{think_ms} ms\n--- asked ---\n{user}\n--- answered ---\n{reply}\n"));
+        }
         if stopped() {
             return Ok("Stopped.".into());
         }
@@ -405,6 +456,16 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let mut last_label = String::new();
         for (i, action) in actions.iter().enumerate() {
             if matches!(action.action.as_str(), "done" | "ask") {
+                // "Done" in the same reply as the action was a guess made before
+                // seeing the result. If nothing on screen moved, the action missed.
+                if i > 0 && action.action == "done" && !last_label.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(450)).await;
+                    let after = capture().await?;
+                    if !screen::changed(&shot.sig, &after.sig) {
+                        history.push("(you said done, but the screen did NOT change after that action, so it missed; look again and try another way)".into());
+                        break;
+                    }
+                }
                 let say = if action.say.is_empty() { action.thought.clone() } else { action.say.clone() };
                 return Ok(if say.is_empty() { "Done.".into() } else { say });
             }
@@ -430,14 +491,14 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
             }
             // A few seconds to cancel anything that cannot be taken back.
             if cfg.confirm_risky {
-                if let Some(risk) = risk_of(action) {
+                if let Some(risk) = risk_in(action, batch == 1) {
                     emit(app, json!({"kind": "confirm", "risk": risk, "label": action.label(), "thought": action.thought, "seconds": CONFIRM_SECONDS}));
                     if decision(&state, Some(Duration::from_secs(CONFIRM_SECONDS))).await == Some(false) {
                         return Ok(format!("Cancelled before \"{}\". Nothing was done for that step.", action.label()));
                     }
                 }
             }
-            let failed = match execute(app, action, Some(shot.map), tree.as_ref()).await {
+            let failed = match execute(app, action, Some(map), tree.as_ref()).await {
                 Ok(()) => {
                     history.push(format!("{n}. {} -> ok", action.label()));
                     false

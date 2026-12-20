@@ -160,6 +160,18 @@ pub async fn chat(http: &Client, r: &Resolved, system: &str, user: &str, jpeg_b6
     }
 }
 
+/// Sends a request and reads the whole answer.
+trait AwaitSend {
+    async fn await_send(self, r: &Resolved) -> Result<(reqwest::StatusCode, String), String>;
+}
+impl AwaitSend for reqwest::RequestBuilder {
+    async fn await_send(self, r: &Resolved) -> Result<(reqwest::StatusCode, String), String> {
+        let res = self.send().await.map_err(|e| connect_error(r, e))?;
+        let status = res.status();
+        Ok((status, res.text().await.map_err(|e| e.to_string())?))
+    }
+}
+
 async fn chat_openai(http: &Client, r: &Resolved, system: &str, user: &str, jpeg_b64: Option<&str>) -> Result<String, String> {
     let user_content = match jpeg_b64 {
         Some(b) => json!([
@@ -168,18 +180,41 @@ async fn chat_openai(http: &Client, r: &Resolved, system: &str, user: &str, jpeg
         ]),
         None => json!(user),
     };
-    let body = json!({
+    let mut body = json!({
         "model": r.model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user_content}
         ]
     });
-    let req = http.post(format!("{}/chat/completions", r.base)).json(&body);
-    let req = if r.key.is_empty() { req } else { req.bearer_auth(&r.key) };
-    let res = req.send().await.map_err(|e| connect_error(r, e))?;
-    let status = res.status();
-    let text = res.text().await.map_err(|e| e.to_string())?;
+    // Picking one action needs little deliberation, and long "thinking" is
+    // what makes a step slow. Ask for the least the model offers. Providers
+    // that do not know the setting refuse it, so it is dropped for that model
+    // from then on.
+    static NO_HINT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let hint_key = format!("{}|{}", r.spec.id, r.model);
+    let hinted = !r.spec.local && !NO_HINT.lock().unwrap().contains(&hint_key);
+    if hinted {
+        if r.spec.id == "openrouter" {
+            body["reasoning"] = json!({"effort": "low"});
+        } else {
+            body["reasoning_effort"] = json!("low");
+        }
+    }
+    let send = |body: &Value| {
+        let req = http.post(format!("{}/chat/completions", r.base)).json(body);
+        if r.key.is_empty() { req } else { req.bearer_auth(&r.key) }
+    };
+    let mut res = send(&body).await_send(r).await?;
+    if hinted && res.0.as_u16() == 400 {
+        NO_HINT.lock().unwrap().push(hint_key);
+        if let Some(map) = body.as_object_mut() {
+            map.remove("reasoning");
+            map.remove("reasoning_effort");
+        }
+        res = send(&body).await_send(r).await?;
+    }
+    let (status, text) = res;
     if !status.is_success() {
         return Err(api_error(status, &text));
     }

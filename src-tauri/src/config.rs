@@ -22,6 +22,9 @@ pub struct SttCfg {
     pub language: String,
     /// Name of the microphone to use; empty means the system default.
     pub mic: String,
+    /// Keep the microphone open after each request and take the next one
+    /// as soon as it is spoken.
+    pub hands_free: bool,
 }
 
 impl Default for SttCfg {
@@ -33,6 +36,7 @@ impl Default for SttCfg {
             api_model: "whisper-1".into(),
             language: "auto".into(),
             mic: String::new(),
+            hands_free: false,
         }
     }
 }
