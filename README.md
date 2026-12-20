@@ -42,6 +42,8 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **Instant commands** | "scroll down", "new tab", "press cmd+k", "type hello", "open Safari" run at once, without calling a model. |
 | **A pointer you can see** | A coloured pointer flies to the spot where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
 | **Your shortcuts** | Show, talk and stop each have a global shortcut you can change. Hide the bar completely and work with shortcuts only. |
+| **Background mode** (macOS) | Nanodive reads the front app's buttons and fields and presses them directly. Your own pointer does not move, nothing is aimed by pixel, and it falls back to the pointer for apps that do not describe their controls. |
+| **Several actions per reply** | When the next few actions do not need a fresh look, the model sends them together, so a six-step job costs one model call instead of six. |
 | **Asks before risky actions** | A 5-second countdown with Cancel and Now before anything that sends, deletes, pays or enters a password. Checked in code, not left to the model. |
 | **You stay in charge** | Move the mouse while Nanodive is about to act and it pauses until you say continue. A global shortcut stops everything. |
 | **Dry run** | See the next action without anything being clicked. |
@@ -110,9 +112,9 @@ When you run from a terminal with `npm run dev`, macOS attaches the Screen Recor
 
 ## How it works
 
-1. **Look.** Nanodive takes a screenshot of the main display and scales it down.
+1. **Look.** Nanodive takes a screenshot of the main display and scales it down. On macOS it also reads the front app's controls.
 2. **Think.** It sends the task, the actions so far, and the screenshot to the model you chose.
-3. **Act.** The model replies with one action as JSON: click, drag, hover, type, key, scroll, open, done.
+3. **Act.** The model replies with one action, or a short list, as JSON: press a listed control, click, drag, hover, type, key, scroll, open, done.
 4. **Repeat** until the model says it is done, you press stop, or the step limit is reached.
 
 The model is told never to enter passwords or payment details, and to ask before buying, sending or deleting. On top of that, Nanodive itself checks each action and counts down before a risky one so you can cancel. Neither is a guarantee: watch what it does, and use Dry run when trying a new model.
@@ -181,10 +183,10 @@ How Nanodive differs from OpenAI Skydive and from [Freefall](https://github.com/
 | Intel Macs | Yes | | No, Apple silicon only |
 | Windows and Linux | Compile, untested | No | Preview |
 | Control from your phone | Yes, through nanodive.app | | No |
-| Acts without moving your pointer | No | | Yes, Background mode |
+| Works without taking your mouse | Yes on macOS, for apps that describe their controls | | Yes, Background mode |
 | Price | Free. Mobile control has a paid plan | Needs a paid ChatGPT plan | Free |
 
-Freefall does more today: background actions through the accessibility tree, a guide mode and an MCP server. Nanodive's aim is the small, readable version that runs anywhere.
+Freefall does more today: live voice, a guide mode and an MCP server. Nanodive's aim is the small, readable version that runs anywhere.
 
 Other open-source projects in this space: [opensky](https://github.com/search?q=opensky&type=repositories), [open-skydive](https://github.com/search?q=open-skydive&type=repositories), [DeskDive](https://github.com/search?q=DeskDive&type=repositories).
 
