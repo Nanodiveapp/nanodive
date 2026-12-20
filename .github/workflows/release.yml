@@ -1,5 +1,5 @@
 # Builds installers and attaches them to a draft release when a tag like v0.1.0 is pushed.
-# Not run yet: check the first run's output before publishing the draft.
+# Check each run's output before publishing the draft.
 name: Release
 on:
   push: { tags: ["v*"] }
@@ -13,7 +13,8 @@ jobs:
         include:
           - { os: macos-latest, args: "--target aarch64-apple-darwin" }
           - { os: macos-latest, args: "--target x86_64-apple-darwin" }
-          - { os: ubuntu-22.04, args: "" }
+          # 24.04: the screen-capture crate needs PipeWire 1.0 headers; 22.04 has 0.3.
+          - { os: ubuntu-24.04, args: "" }
           - { os: windows-latest, args: "" }
     runs-on: ${{ matrix.os }}
     steps:
