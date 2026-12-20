@@ -338,3 +338,6 @@ body.settings {
 .settings #ob-dots i { background: #cfd5df; border: 1.5px solid var(--ink); }
 .settings #ob-dots i.on { background: var(--accent); } .settings #ob-dots i.done { background: var(--ok); }
 .settings #ob-text { color: #3a4252; }
+
+.pair-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 24px; font-weight: 800; letter-spacing: 0.12em; padding: 6px 14px; border-radius: 12px; background: var(--sun, #ffd84d); border: 2px solid var(--ink, #1b1f2a); box-shadow: 3px 3px 0 var(--ink, #1b1f2a); color: var(--ink, #1b1f2a); user-select: text; -webkit-user-select: text; }
+.settings details.hint > .field:first-of-type { margin-top: 12px; }

@@ -392,6 +392,42 @@ async function refreshConfig() {
   S.config = (await invoke("get_state")).config;
 }
 
+// ---- connect with a code ------------------------------------------------------
+
+let pairUrl = "";
+function pairView(waiting) {
+  $("pair-idle").hidden = waiting;
+  $("pair-wait").hidden = !waiting;
+}
+$("pair-go").addEventListener("click", async () => {
+  msg("pair-msg", "Asking for a code…");
+  try {
+    const pair = await invoke("pair_start");
+    pairUrl = pair.url;
+    $("pair-code").textContent = pair.code;
+    $("pair-link").textContent = pair.url.split("?")[0].replace(/^https?:\/\//, "");
+    $("pair-sub").textContent = "Waiting for you to confirm…";
+    msg("pair-msg", "");
+    pairView(true);
+  } catch (e) {
+    msg("pair-msg", String(e), "bad");
+  }
+});
+$("pair-open").addEventListener("click", () => { if (pairUrl.startsWith("https://")) invoke("open_external", { url: pairUrl }); else invoke("pair_start").then((p) => { pairUrl = p.url; $("pair-code").textContent = p.code; }); });
+$("pair-link").addEventListener("click", () => $("pair-open").click());
+$("pair-stop").addEventListener("click", () => { invoke("pair_cancel"); pairView(false); });
+listen("pair", async ({ payload }) => {
+  pairView(false);
+  if (payload.state === "connected") {
+    msg("pair-msg", "");
+    await refreshConfig();
+    renderRemote();
+    toast("Connected. Open nanodive.app on your phone to control this computer.");
+  } else {
+    msg("pair-msg", payload.message || "Could not connect. Try again.", "bad");
+  }
+});
+
 $("acct-in").addEventListener("click", async () => {
   await saveNow();
   msg("acct-msg", "Signing in…");
@@ -701,6 +737,9 @@ const BUTTON_ICONS = [
   [/update now|check for updates/i, '<path d="M20 11a8 8 0 10-2.300 6M20 4v7h-7"/>'],
   [/download|pull/i, '<path d="M12 4v12M6 11l6 6 6-6M5 21h14"/>'],
   [/remove|delete|clear/i, '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>'],
+  [/^connect$/i, '<path d="M9 15l6-6M10 6l1-1a5 5 0 017 7l-1 1M14 18l-1 1a5 5 0 01-7-7l1-1"/>'],
+  [/open the page/i, '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>'],
+  [/cancel/i, '<path d="M6 6l12 12M18 6L6 18"/>'],
   [/sign in/i, '<path d="M14 4h5v16h-5M3 12h11M10 8l4 4-4 4"/>'],
   [/sign out/i, '<path d="M10 4H5v16h5M21 12H10M17 8l4 4-4 4"/>'],
   [/refresh|again|retry/i, '<path d="M20 11a8 8 0 10-2.300 6M20 4v7h-7"/>'],

@@ -79,6 +79,8 @@ pub struct AppState {
     pub remote_status: Mutex<Value>,
     /// Registered global shortcuts and what each one does.
     pub hotkeys: Mutex<Vec<(Shortcut, &'static str)>>,
+    /// Counts connection attempts, so an older one stops waiting when a newer one starts.
+    pub pairing: std::sync::atomic::AtomicU64,
     /// A question the bar is showing (go ahead or not), waiting for its answer.
     pub decision: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     /// The system voice reading an answer aloud, if one is speaking.
@@ -405,6 +407,75 @@ async fn account_sign_in(app: AppHandle, state: State<'_, AppState>, email: Stri
     }
     remote::restart(&app);
     Ok(())
+}
+
+/// Connects this computer to a Nanodive Cloud account without a password: the
+/// server gives a short code, the browser opens for the person to confirm it,
+/// and this waits in the background for the answer.
+#[tauri::command]
+async fn pair_start(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    let (server, device_id) = {
+        let cfg = state.cfg.lock().unwrap();
+        (cfg.remote.server.trim_end_matches('/').to_string(), cfg.remote.device_id.clone())
+    };
+    let body = json!({"id": device_id, "name": computer_name(), "platform": std::env::consts::OS, "appVersion": env!("CARGO_PKG_VERSION")});
+    let res = state.http.post(format!("{server}/api/pair/start")).json(&body).send().await.map_err(|_| format!("Could not reach {server}. Check your connection and try again."))?;
+    let ok = res.status().is_success();
+    let answer: Value = res.json().await.unwrap_or(Value::Null);
+    if !ok {
+        return Err(answer["error"]["message"].as_str().unwrap_or("The server refused. Try again in a moment.").to_string());
+    }
+    let code = answer["code"].as_str().ok_or("The server did not return a code.")?.to_string();
+    let secret = answer["secret"].as_str().ok_or("The server did not return a code.")?.to_string();
+    let path = answer["path"].as_str().filter(|p| p.starts_with("/connect")).ok_or("The server did not return a page to open.")?;
+    let url = format!("{server}{path}");
+    let opened = url.clone();
+    let _ = tokio::task::spawn_blocking(move || input::open(&opened)).await;
+
+    let attempt = state.pairing.fetch_add(1, Ordering::SeqCst) + 1;
+    let waiter = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = waiter.state::<AppState>();
+        let finish = |payload: Value| {
+            let _ = waiter.emit("pair", payload);
+        };
+        for _ in 0..300 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if state.pairing.load(Ordering::SeqCst) != attempt {
+                return;
+            }
+            let Ok(res) = state.http.post(format!("{server}/api/pair/poll")).json(&json!({"secret": secret})).send().await else { continue };
+            let status = res.status();
+            let answer: Value = res.json().await.unwrap_or(Value::Null);
+            if status.is_success() && answer["state"] == "connected" {
+                let Some(token) = answer["token"].as_str() else { return finish(json!({"state": "failed", "message": "The server did not return a session."})) };
+                let user = &answer["user"];
+                {
+                    let mut cfg = state.cfg.lock().unwrap();
+                    cfg.remote.account_token = token.to_string();
+                    cfg.remote.email = user["email"].as_str().unwrap_or("").to_string();
+                    cfg.remote.plan = user["plan"]["name"].as_str().unwrap_or("").to_string();
+                    cfg.remote.enabled = true;
+                    let _ = cfg.save(&state.cfg_path);
+                }
+                remote::restart(&waiter);
+                return finish(json!({"state": "connected"}));
+            }
+            if status.is_success() {
+                continue;
+            }
+            let message = answer["error"]["message"].as_str().unwrap_or("The code expired. Start again.").to_string();
+            return finish(json!({"state": "failed", "message": message}));
+        }
+        finish(json!({"state": "failed", "message": "The code expired. Start again."}));
+    });
+    Ok(json!({"code": code, "url": url}))
+}
+
+/// Stops waiting for a connection that was started.
+#[tauri::command]
+fn pair_cancel(state: State<AppState>) {
+    state.pairing.fetch_add(1, Ordering::SeqCst);
 }
 
 #[tauri::command]
@@ -752,6 +823,7 @@ fn main() {
                 hotkeys: Mutex::new(Vec::new()),
                 speech: Mutex::new(None),
                 decision: Mutex::new(None),
+                pairing: std::sync::atomic::AtomicU64::new(0),
             });
 
             let handle = app.handle().clone();
@@ -812,6 +884,8 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            pair_start,
+            pair_cancel,
             check_update,
             install_update,
             decide,

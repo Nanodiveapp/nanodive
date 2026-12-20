@@ -78,11 +78,24 @@
     <h1>Mobile control<span class="pro">PRO</span></h1>
     <p class="lead">Watch this computer and tell it what to do from your phone or any browser, by typing or talking. It runs through Nanodive Cloud: free for 15 minutes a day, unlimited on Pro.</p>
     <div class="panel" id="acct-out">
+      <div id="pair-idle">
+        <div class="rowline"><div class="grow"><div class="title">Connect this computer</div><div class="sub">Your browser opens with a code. Confirm it there and this computer joins your account. No password to type here.</div></div>
+          <button class="btn primary" id="pair-go">Connect</button></div>
+      </div>
+      <div id="pair-wait" hidden>
+        <div class="rowline"><div class="grow"><div class="title">Confirm this code in your browser</div><div class="sub" id="pair-sub">Waiting for you to confirm…</div></div>
+          <div class="pair-code" id="pair-code"></div></div>
+        <div class="rowline"><div class="grow sub">The page did not open? Go to <span class="link" id="pair-link"></span> and enter the code.</div>
+          <button class="btn" id="pair-open">Open the page</button><button class="btn ghost" id="pair-stop">Cancel</button></div>
+      </div>
+      <div class="msg" id="pair-msg"></div>
+      <details class="hint"><summary>Sign in with a password instead</summary>
       <div class="field"><label for="acct-email">Email</label><input id="acct-email" type="text" autocomplete="username" spellcheck="false"></div>
       <div class="field"><label for="acct-pass">Password</label>
         <div class="with-btn"><input id="acct-pass" type="password" autocomplete="current-password"><button class="btn primary" id="acct-in">Sign in</button></div></div>
       <div class="hint">No account yet? <span class="link" data-site="signup">Create one</span> · <span class="link" data-site="pricing">See plans</span> · <span class="link" data-site="forgot">Forgot password</span></div>
       <div class="msg" id="acct-msg"></div>
+      </details>
     </div>
     <div class="panel" id="acct-in-panel" hidden>
       <div class="rowline"><div class="grow"><div class="title" id="acct-who"></div><div class="sub" id="acct-plan"></div></div>

@@ -145,7 +145,7 @@ API keys are stored in the app's config file on your computer, readable only by 
 
 <img src="docs/mobile.png" width="260" align="right" alt="The Nanodive dashboard on a phone: live view of the computer, the steps it took, and a box to type or speak a task">
 
-Mobile control is off until you sign in under Settings, Mobile control. The app then connects out to [nanodive.app](https://nanodive.app); you open the site on your phone, sign in with the same account, and pick your computer. Only your own account can reach it, the bar shows a REMOTE badge while it is on, and nothing listens on your network.
+Mobile control is off until you connect under Settings, Mobile control. Click Connect: your browser opens with a short code, you confirm it while signed in, and the computer joins your account with no password typed into the app. Then open the site on your phone, sign in, and pick your computer. Only your own account can reach it, the bar shows a REMOTE badge while it is on, and nothing listens on your network.
 
 The app is free and open source, with every feature included. Mobile control runs through our servers, so it has a free daily allowance and a paid plan. That plan is what funds development.
 
