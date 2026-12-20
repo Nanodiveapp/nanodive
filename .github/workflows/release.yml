@@ -49,6 +49,7 @@ jobs:
         shell: bash
         run: |
           bin=$(find src-tauri/target -path '*/release/nanodive' -type f | head -n 1)
+          if [ -z "$bin" ]; then echo "The built app was not found, so it could not be checked." >&2; exit 1; fi
           echo "checking $bin"
           if nm -um "$bin" | grep -E 'NEWLAPACK|\$ILP64'; then
             echo "The app uses functions that do not exist before macOS 13.3." >&2
