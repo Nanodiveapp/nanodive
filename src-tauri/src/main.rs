@@ -571,12 +571,17 @@ fn bubble_layout(app: AppHandle, state: State<AppState>, mini: bool, height: f64
     if mode_changed {
         let _ = cfg.save(&state.cfg_path);
     }
+    drop(cfg);
+    // Growing may have pushed an edge past the screen: bring it back in view.
+    keep_on_screen(&w);
 }
 
 /// Remembers where the user put the bar and how wide they made it.
 #[tauri::command]
 fn bubble_moved(app: AppHandle, state: State<AppState>) {
     let Some(w) = app.get_webview_window("bubble") else { return };
+    // Dropped partly off the screen: slide it back so it cannot get lost.
+    keep_on_screen(&w);
     let scale = w.scale_factor().unwrap_or(1.0);
     let mut cfg = state.cfg.lock().unwrap();
     if let Ok(pos) = w.outer_position() {
@@ -710,13 +715,32 @@ fn apply_capture_setting(app: &AppHandle) {
 
 /// The overlay is a see-through, click-through window over the main display.
 /// It draws the pointer marker, and the status pill when the bar is hidden.
+/// Moves a window back inside the usable part of its screen (the part not
+/// taken by the menu bar or the Dock) if any of it has ended up outside.
+fn keep_on_screen(w: &tauri::WebviewWindow) {
+    let monitor = w.current_monitor().ok().flatten().or_else(|| w.primary_monitor().ok().flatten());
+    let (Some(m), Ok(pos), Ok(size)) = (monitor, w.outer_position(), w.outer_size()) else { return };
+    let area = m.work_area();
+    let gap = (4.0 * m.scale_factor()) as i32;
+    let (left, top) = (area.position.x + gap, area.position.y + gap);
+    let right = area.position.x + area.size.width as i32 - gap - size.width as i32;
+    let bottom = area.position.y + area.size.height as i32 - gap - size.height as i32;
+    let x = pos.x.min(right).max(left);
+    let y = pos.y.min(bottom).max(top);
+    if (x, y) != (pos.x, pos.y) {
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
 fn place_overlay(app: &AppHandle) {
     let Some(w) = app.get_webview_window("overlay") else { return };
     let _ = w.set_ignore_cursor_events(true);
     if let Ok(Some(m)) = w.primary_monitor() {
         let s = m.scale_factor();
-        let _ = w.set_position(LogicalPosition::new(m.position().x as f64 / s, m.position().y as f64 / s));
-        let _ = w.set_size(LogicalSize::new(m.size().width as f64 / s, m.size().height as f64 / s));
+        // Cover the usable area only, so the status pill sits above the Dock, not behind it.
+        let area = m.work_area();
+        let _ = w.set_position(LogicalPosition::new(area.position.x as f64 / s, area.position.y as f64 / s));
+        let _ = w.set_size(LogicalSize::new(area.size.width as f64 / s, area.size.height as f64 / s));
     }
     let _ = w.show();
     let _ = w.set_ignore_cursor_events(true);
@@ -737,6 +761,7 @@ fn place_bubble(app: &AppHandle) {
         });
         if on_screen {
             let _ = w.set_position(LogicalPosition::new(x, y));
+            keep_on_screen(&w);
             return;
         }
     }

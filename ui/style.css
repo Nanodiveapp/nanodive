@@ -102,7 +102,7 @@ body.overlay { background: transparent; overflow: hidden; pointer-events: none; 
 #ptr.arrow.click::after { inset: -30% 40% 40% -30%; }
 @keyframes ripple { from { transform: scale(0.4); opacity: 0.9; } to { transform: scale(2.2); opacity: 0; } }
 #pill {
-  position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: 60vw;
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); max-width: 60vw;
   display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-radius: 99px;
   background: rgba(13, 18, 28, 0.92); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
   font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
