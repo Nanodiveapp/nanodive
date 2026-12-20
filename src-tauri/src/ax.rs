@@ -21,6 +21,9 @@ pub struct Tree {
     pub app: String,
     /// The controls are those of a web page, not of the app around it.
     pub web: bool,
+    /// The title of the window in front, and the address of its page if it is a browser.
+    pub title: String,
+    pub url: String,
     pub items: Vec<Element>,
 }
 
@@ -44,6 +47,10 @@ pub fn snapshot() -> Option<Tree> {
     None
 }
 #[cfg(not(target_os = "macos"))]
+pub fn front_page() -> Option<(String, String, String)> {
+    None
+}
+#[cfg(not(target_os = "macos"))]
 impl Element {
     pub fn press(&self) -> Result<(), String> {
         Err("Background mode is only available on macOS.".into())
@@ -54,7 +61,7 @@ impl Element {
 }
 
 #[cfg(target_os = "macos")]
-pub use mac::snapshot;
+pub use mac::{front_page, snapshot};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -63,6 +70,7 @@ mod mac {
     use core_foundation::base::{CFGetTypeID, CFRelease, CFRetain, CFTypeRef, TCFType};
     use core_foundation::boolean::{kCFBooleanFalse, kCFBooleanTrue};
     use core_foundation::string::{CFString, CFStringGetTypeID, CFStringRef};
+    use core_foundation::url::{CFURLGetString, CFURLGetTypeID, CFURLRef};
     use std::ffi::c_void;
     use std::time::{Duration, Instant};
 
@@ -105,6 +113,16 @@ mod mac {
         let s = unsafe { CFString::wrap_under_get_rule(value.0 as CFStringRef) }.to_string();
         let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
         (!s.is_empty()).then_some(s)
+    }
+
+    /// An attribute that holds an address, such as a page's AXURL.
+    fn address(el: CFTypeRef, name: &str) -> Option<String> {
+        let value = attr(el, name)?;
+        if unsafe { CFGetTypeID(value.0) } != unsafe { CFURLGetTypeID() } {
+            return None;
+        }
+        let s = unsafe { CFURLGetString(value.0 as CFURLRef) };
+        (!s.is_null()).then(|| unsafe { CFString::wrap_under_get_rule(s) }.to_string())
     }
 
     fn flag(el: CFTypeRef, name: &str) -> Option<bool> {
@@ -259,10 +277,29 @@ mod mac {
         // In a browser only the page itself is read. The tab strip, bookmarks
         // and address bar name other things the person has open, which are
         // none of the model's business.
+        let title = text(window.0, "AXTitle").unwrap_or_default().chars().take(90).collect();
         let page = web_area(&window, 0, &mut 0);
         let web = page.is_some();
+        let url = page.as_ref().and_then(|p| address(p.0, "AXURL")).unwrap_or_default();
         walk(page.unwrap_or(window), 0, &mut w);
-        (!w.items.is_empty()).then_some(Tree { app, web, items: w.items })
+        // Even with no usable controls, knowing what is in front is worth having.
+        Some(Tree { app, web, title, url, items: w.items })
+    }
+
+    /// The app in front, its window title, and its page address if it is a
+    /// browser: enough to know where "search for ..." or "click login" applies.
+    pub fn front_page() -> Option<(String, String, String)> {
+        let (pid, app) = front_app()?;
+        let root = Ref(unsafe { AXUIElementCreateApplication(pid) });
+        if root.0.is_null() {
+            std::mem::forget(root);
+            return None;
+        }
+        unsafe { AXUIElementSetMessagingTimeout(root.0, 0.2) };
+        let window = attr(root.0, "AXFocusedWindow").or_else(|| attr(root.0, "AXMainWindow"))?;
+        let title = text(window.0, "AXTitle").unwrap_or_default().chars().take(90).collect();
+        let url = web_area(&window, 0, &mut 0).and_then(|p| address(p.0, "AXURL")).unwrap_or_default();
+        Some((app, title, url))
     }
 
     impl Element {
@@ -311,7 +348,8 @@ mod mac {
         fn reads_the_front_app() {
             let t0 = Instant::now();
             let tree = snapshot().expect("a front app with controls");
-            println!("{} controls in {} after {:?}\n{}", tree.items.len(), tree.app, t0.elapsed(), tree.describe());
+            println!("{} controls in {} after {:?}\ntitle: {}\nurl: {}\n{}", tree.items.len(), tree.app, t0.elapsed(), tree.title, tree.url, tree.describe());
+            println!("front page: {:?}", front_page());
         }
     }
 }
@@ -322,7 +360,7 @@ mod tests {
 
     #[test]
     fn an_empty_tree_describes_nothing() {
-        let tree = Tree { app: "Test".into(), web: false, items: Vec::new() };
+        let tree = Tree { app: "Test".into(), web: false, title: String::new(), url: String::new(), items: Vec::new() };
         assert_eq!(tree.describe(), "");
         assert!(tree.get(0).is_none() && tree.get(1).is_none());
     }

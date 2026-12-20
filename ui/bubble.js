@@ -201,6 +201,25 @@ let handsFree = false;      // the setting
 let handsOn = false;        // a hands-free session is running
 let speaking = false;       // speech has started in this recording
 let queued = null;          // said while busy: runs next
+// Wake word: the microphone is always open, and speech is acted on only when
+// it starts with the name, or follows shortly after a request.
+let wake = false;           // the setting (needs speech recognition on this computer)
+let awakeUntil = 0;         // until then, follow-ups need no name
+const FOLLOW_UP_MS = 25000;
+const WAKE = /^[\s,.!]*(?:(?:hey|hi|hay|ok|okay|yo)[\s,.!]+)?(?:nano[\s-]*(?:dive|dyve|die|dives|drive|dave|dev|dyv)|nanno[\s-]*dive|nana[\s-]*dive|neno[\s-]*dive|mano[\s-]*dive)\b[\s,.!?:-]*/i;
+
+/// What to do with something heard in wake mode: the request to run, "" for
+/// just the name, or null when it was not meant for Nanodive.
+function addressed(text) {
+  const named = WAKE.exec(text);
+  if (named) return text.slice(named[0].length).trim();
+  // Without the name, only something that sounds like an instruction counts,
+  // and only shortly after the last one. Ordinary talk in the room is ignored.
+  return (Date.now() < awakeUntil || busy) && COMMAND.test(text) ? text : null;
+}
+const COMMAND = /^[\s,.!]*(?:(?:ok|okay|now|then|and|next|so|please|also|again|alright|all right)[\s,.!]+)*(?:go|open|search|google|find|look|click|tap|press|select|choose|scroll|type|write|enter|fill|put|show|close|play|pause|stop|cancel|wait|start|run|copy|paste|delete|remove|send|reply|create|make|add|save|download|upload|switch|move|drag|zoom|refresh|reload|back|forward|visit|take|read|tell|check|log|sign|submit|undo|redo|new|next|previous|yes|no)\b/i;
+
+function say(text, ms) { emit("pill", { text, ms }); }
 // What speech recognition makes of a silent or noisy recording.
 const JUNK = /^[\s\W]*(\[[^\]]*\]|\([^)]*\)|you|thank you|thanks for watching|bye)?[\s\W]*$/i;
 const STOP_WORDS = /^(stop|stop it|cancel|cancel that|never ?mind|wait)[.!]?$/i;
@@ -246,6 +265,14 @@ async function finishListening() {
   }
   if (idle && !again) { shell.classList.remove("busy"); if (!busy) caption(""); }
   if (!text || JUNK.test(text)) return;
+  if (wakeOn()) {
+    const request = addressed(text);
+    if (request === null) return;               // someone talking, but not to us
+    awakeUntil = Date.now() + FOLLOW_UP_MS;
+    setArmed();
+    if (!request) { caption("Yes?", "done", 6000); say("Yes?", 6000); return; }
+    text = request;
+  }
   if (!busy) return submit(text);
   // Said while a task is running: "stop" stops it, anything else goes next.
   if (STOP_WORDS.test(text)) return invoke("stop_task");
@@ -258,30 +285,53 @@ function toastNext(text) {
   render();
 }
 
+const wakeOn = () => wake && handsOn;
+
+/// In wake mode the orb looks calm while it waits for its name, and
+/// "listening" only while it is actually taking requests.
+function setArmed() {
+  const waiting = wakeOn() && Date.now() >= awakeUntil && !speaking;
+  shell.classList.toggle("armed", waiting);
+  emit("wake", { armed: waiting });
+  if (wakeOn()) q.placeholder = waiting ? 'Say "Hey Nanodive"…' : "Listening… just talk";
+}
+setInterval(() => { if (wakeOn()) setArmed(); }, 2000);
+
+/// Starts listening for the name, when the setting is on.
+function armWake() {
+  if (!wake || listening) return;
+  handsOn = true;
+  startListening().then(setArmed);
+}
+
 /// The mic button and the voice shortcut.
 async function toggleMic() {
   if (listening) {
     handsOn = false;
+    shell.classList.remove("armed");
+    emit("wake", { armed: false });
     if (speaking) return finishListening();
     closeMic();
     invoke("cancel_listening");
     return;
   }
-  if (busy && !handsFree) return;
-  handsOn = handsFree;
+  if (busy && !handsFree && !wake) return;
+  handsOn = handsFree || wake;
+  // Pressing the button or the shortcut is as good as saying the name.
+  if (wake) awakeUntil = Date.now() + FOLLOW_UP_MS;
   if (!busy) clearAll();
   startListening();
 }
 
 listen("voice", ({ payload }) => {
   if (!listening) return;
-  if (payload === "started") speaking = true;
+  if (payload === "started") { speaking = true; if (wakeOn()) setArmed(); }
   else if (payload === "ended") finishListening();
   else if (payload === "idle") {
     if (handsOn) {
-      // Drop the silence recorded so far and keep waiting.
-      closeMic();
-      invoke("cancel_listening").then(startListening);
+      // Drop the silence recorded so far and keep waiting. The microphone
+      // stays open, so the start of the next sentence is not lost.
+      invoke("forget_listening");
     } else {
       closeMic();
       invoke("cancel_listening");
@@ -303,6 +353,11 @@ async function needsSetup() {
   expanded = true;
   add(card);
   reveal();
+}
+
+function stayAwake() {
+  // After a request, the next one can follow without the name.
+  if (wakeOn()) { awakeUntil = Date.now() + FOLLOW_UP_MS; setArmed(); }
 }
 
 function runQueued() {
@@ -359,6 +414,7 @@ listen("agent", ({ payload: ev }) => {
       add(el("div", "card done", ev.message));
       if (ev.seconds != null && stepCount) add(el("div", "card status plain", `${stepCount} action${stepCount === 1 ? "" : "s"} in ${ev.seconds} s`));
       caption(ev.message, "done", readTime(ev.message));
+      stayAwake();
       runQueued();
       break;
     case "error":
@@ -376,10 +432,13 @@ listen("config", async () => {
   const state = await invoke("get_state");
   hiddenMode = state.config.ui.hide_bubble;
   handsFree = state.config.stt.hands_free;
+  wake = state.config.stt.wake && state.config.stt.mode === "local";
   showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   render();
   needsSetup();
+  if (wake) armWake();
+  else if (handsOn && !handsFree) { handsOn = false; if (listening && !speaking) { closeMic(); invoke("cancel_listening"); } shell.classList.remove("armed"); emit("wake", { armed: false }); }
 });
 listen("focus-input", () => { if (mini) setMini(false); q.focus(); });
 listen("hotkey-voice", toggleMic);
@@ -433,9 +492,11 @@ invoke("remote_info").then((info) => { $("live").hidden = info.status.state !== 
 invoke("get_state").then((state) => {
   hiddenMode = state.config.ui.hide_bubble;
   handsFree = state.config.stt.hands_free;
+  wake = state.config.stt.wake && state.config.stt.mode === "local";
   showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   setMini(state.config.bubble.mini);
+  armWake();
   // During first-run setup the Settings window does the talking.
   if (state.config.onboarded) needsSetup();
 });

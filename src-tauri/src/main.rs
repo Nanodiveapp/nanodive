@@ -299,6 +299,12 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+/// Drops the silence recorded so far while the microphone stays open.
+#[tauri::command]
+fn forget_listening(state: State<AppState>) {
+    state.recorder.forget();
+}
+
 /// Closes the microphone and throws the recording away.
 #[tauri::command]
 fn cancel_listening(state: State<AppState>) {
@@ -955,6 +961,7 @@ fn main() {
             run_task,
             stop_task,
             cancel_listening,
+            forget_listening,
             pair_start,
             pair_cancel,
             check_update,

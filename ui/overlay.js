@@ -63,7 +63,13 @@ listen("pointer", ({ payload: p }) => {
   hideTimer = setTimeout(() => ptr.classList.remove("show"), 1600);
 });
 
+// Waiting for its name, Nanodive stays out of sight: no "Listening" pill.
+let armed = false;
+listen("wake", ({ payload }) => { armed = !!payload.armed; if (armed && pill.classList.contains("listening")) pill.hidden = true; });
+listen("pill", ({ payload }) => say(payload.text, false, payload.ms, "done"));
+
 listen("mic-level", ({ payload: level }) => {
+  if (armed) return;
   if (level < 0) { wave.reset(); say("Transcribing…", false, 8000); return; }
   say("Listening", true);
   wave.push(level);

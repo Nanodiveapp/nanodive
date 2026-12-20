@@ -275,6 +275,9 @@ async function renderVoice() {
   $("stt-common").hidden = stt.mode === "off";
   $("stt-lang").value = stt.language === "auto" ? "" : stt.language;
   $("stt-hands").checked = stt.hands_free;
+  $("stt-wake").checked = stt.wake && stt.mode === "local";
+  $("stt-wake").disabled = stt.mode !== "local";
+  if (stt.mode !== "local") $("stt-wake-sub").textContent = "Needs voice set to \"On this computer\", so that what the microphone hears never leaves your machine.";
   $("stt-model").value = stt.api_model;
   $("stt-prov").replaceChildren(
     ...S.providers.filter((p) => p.kind === "openai").map((p) => Object.assign(el("option", null, p.name), { value: p.id, selected: p.id === stt.api_provider }))
@@ -332,6 +335,7 @@ async function renderWhisper() {
 document.querySelectorAll("#stt-mode button").forEach((b) =>
   b.addEventListener("click", () => { S.config.stt.mode = b.dataset.v; save(); renderVoice(); })
 );
+$("stt-wake").addEventListener("change", (e) => { S.config.stt.wake = e.target.checked; save(); });
 $("stt-hands").addEventListener("change", (e) => { S.config.stt.hands_free = e.target.checked; save(); });
 $("stt-lang").addEventListener("input", (e) => { S.config.stt.language = e.target.value.trim().toLowerCase() || "auto"; save(); });
 $("stt-model").addEventListener("input", (e) => { S.config.stt.api_model = e.target.value.trim(); save(); });

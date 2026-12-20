@@ -343,3 +343,10 @@ body.settings {
 .settings details.hint > .field:first-of-type { margin-top: 12px; }
 
 #p-model-list .none.warn { color: var(--bad); font-weight: 600; }
+
+/* waiting for its name: calm, not the red "recording" look */
+.armed.listening .orb { background: radial-gradient(circle at 30% 30%, var(--accent-lite), var(--accent-2)); animation: breathe 3.2s ease-in-out infinite; }
+.armed.listening #mic { color: var(--accent); }
+.armed.listening #bar-wave, .armed.listening .orb.big .wave { display: none; }
+.armed.listening .orb.big svg { display: block; }
+@keyframes breathe { 50% { box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.22); } }

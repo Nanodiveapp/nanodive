@@ -25,6 +25,9 @@ pub struct SttCfg {
     /// Keep the microphone open after each request and take the next one
     /// as soon as it is spoken.
     pub hands_free: bool,
+    /// Listen all the time and act when addressed by name ("Hey Nanodive").
+    /// Only with speech recognition on this computer.
+    pub wake: bool,
 }
 
 impl Default for SttCfg {
@@ -37,6 +40,7 @@ impl Default for SttCfg {
             language: "auto".into(),
             mic: String::new(),
             hands_free: false,
+            wake: false,
         }
     }
 }

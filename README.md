@@ -45,7 +45,8 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **20+ model providers** | Ollama, LM Studio, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks, Cerebras, Z.ai, Moonshot, Qwen, Hugging Face, LiteLLM, or any OpenAI-compatible endpoint. Model lists are read live from the provider. |
 | **Use the plan you already pay for** | With Codex CLI or Claude Code installed and signed in, Nanodive runs on your ChatGPT or Claude plan. No API key. |
 | **Just talk** | Nanodive hears when you stop talking and acts; no button to press. With hands-free on, the microphone opens again by itself, so you can keep giving the next instruction, even while it is still working. Say "stop" to stop. |
-| **Follow-ups** | "Now click the third one" works: Nanodive remembers what you asked in the last few minutes. |
+| **"Hey Nanodive"** | Optional wake word: no click at all. Nanodive listens all the time on your own computer, acts when it hears its name, and takes follow-up instructions for a short while without it. Anything not meant for it is thrown away. |
+| **It keeps the thread** | Requests are a conversation, not one-offs. It knows which page is in front, so "search for best SEO tools" on Bing searches Bing, and "click login" means the login on this page. It remembers the last fifteen minutes of what you asked. |
 | **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |
 | **Instant commands** | "go to google", "search for red shoes", "scroll down", "new tab", "press cmd+k", "open Safari" run in under a second, without calling a model. |
 | **A pointer you can see** | A coloured pointer flies to the spot where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |

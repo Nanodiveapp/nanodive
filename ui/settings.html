@@ -70,6 +70,8 @@
     <div class="panel" id="stt-common">
       <div class="rowline"><div class="grow"><div class="title">Keep listening (hands-free)</div><div class="sub">Nanodive always sends your request when you stop talking. With this on, the microphone then opens again by itself, so you can say the next thing straight away, even while it is still working. Say "stop" to stop a task. Click the mic to end.</div></div>
         <label class="switch"><input type="checkbox" id="stt-hands"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Wake word: "Hey Nanodive"</div><div class="sub" id="stt-wake-sub">No clicking at all. Nanodive listens all the time and acts when you say its name, then takes follow-ups for a little while without it. Everything it hears is recognised on this computer, and anything not meant for it is thrown away.</div></div>
+        <label class="switch"><input type="checkbox" id="stt-wake"><span></span></label></div>
       <div class="field"><label for="stt-lang">Language</label><input id="stt-lang" type="text" spellcheck="false" placeholder="auto, or a code such as en, ar, fr, es"></div>
       <div class="field"><label for="stt-mic">Microphone</label><select id="stt-mic"></select></div>
       <div class="field"><label>Try it</label><div class="with-btn"><button class="btn" id="mic-test">Record 4 seconds</button><span id="mic-wave"></span><span class="hint" id="mic-out" style="align-self:center"></span></div></div>

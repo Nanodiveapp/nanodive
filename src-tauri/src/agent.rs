@@ -137,6 +137,7 @@ At most 6. When the request is one direct thing ("click the third result", "open
 {{"thought":"The third result is the Wikipedia link.","actions":[{{"action":"click","x":350,"y":575}},{{"action":"done","say":"Opened the third result."}}]}}
 Leave "done" out only when you must see the result to know what to do next. Otherwise reply with one action.
 Prefer listed controls, "open" and keyboard shortcuts to hunting for icons by pixel. Click the centre of a control, not its edge. Each past action says whether the screen changed afterwards: if it did not, the action missed, so do something different instead of repeating it. Look at the screenshot before deciding, and answer with "done" as soon as the task is complete or the answer is visible; do not keep exploring.
+The user talks to you in a running conversation: a new request usually continues the earlier ones and is about what is in front now ("search for X" on a site means that site's own search; "click login" means the login on this page). Never start over somewhere else unless asked.
 Never invent or look for passwords or payment details. Type one only when the user gave it to you in the task itself, and mark that action "risk":"password". Never confirm a purchase, a payment, sending a message, or deleting something unless the task explicitly says to; use "ask" instead.
 When the task does say to, add "risk" to that action: "send" (sends or posts something, submits a form), "delete" (removes something), "pay" (spends money) or "password" (types a secret). The user gets a few seconds to cancel it.
 Operating system: {os}."#,
@@ -321,7 +322,7 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
         let mut recent = state.recent.lock().unwrap();
         let outcome = match &result { Ok(m) => m.clone(), Err(e) => format!("failed: {e}") };
         recent.push((std::time::Instant::now(), task.clone(), outcome.chars().take(160).collect()));
-        let keep = recent.len().saturating_sub(4);
+        let keep = recent.len().saturating_sub(6);
         recent.drain(..keep);
     }
     state.running.store(false, Ordering::SeqCst);
@@ -347,7 +348,13 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         crate::yield_focus(app).await;
     }
 
-    if let Some(action) = quick::parse(task) {
+    // Where the user is right now decides what a short request means.
+    let front = tokio::task::spawn_blocking(ax::front_page).await.ok().flatten();
+    let page = front.as_ref().map(|(_, _, url)| url.as_str()).filter(|u| !u.is_empty());
+    if let Some(action) = quick::parse_in(task, page) {
+        if std::env::var("NANODIVE_TRACE").is_ok() {
+            eprintln!("TRACE instant: {} (page in front: {:?})", action.label(), page);
+        }
         emit(app, json!({"kind": "step", "n": 1, "label": action.label(), "thought": "", "instant": true}));
         if cfg.dry_run {
             return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
@@ -365,7 +372,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     // in the last few minutes tells the model what "the third one" is about.
     let earlier = {
         let recent = state.recent.lock().unwrap();
-        let lines: Vec<String> = recent.iter().filter(|(at, _, _)| at.elapsed() < Duration::from_secs(300)).map(|(_, asked, ended)| format!("- \"{asked}\" -> {ended}")).collect();
+        let lines: Vec<String> = recent.iter().filter(|(at, _, _)| at.elapsed() < Duration::from_secs(900)).map(|(_, asked, ended)| format!("- \"{asked}\" -> {ended}")).collect();
         if lines.is_empty() { String::new() } else { format!("Earlier requests in this conversation, already handled:\n{}\n\n", lines.join("\n")) }
     };
     let grid = uses_grid(&provider);
@@ -413,12 +420,17 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let b64 = base64::engine::general_purpose::STANDARD.encode(&shot.jpeg);
         let past = if history.is_empty() { "none yet".to_string() } else { history.join("\n") };
         // A window that describes only a button or two (many browsers) is not worth listing.
-        let tree = tree.filter(|t| t.web || t.items.len() >= 3);
-        let listed = match &tree {
+        let listed = match tree.as_ref().filter(|t| !t.items.is_empty() && (t.web || t.items.len() >= 3)) {
             Some(t) => format!("\n\nControls of {} you can use by number with \"press\" and \"set\":\n{}", t.app, t.describe()),
             None => String::new(),
         };
-        let user = format!("{earlier}Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
+        // What is in front right now: the app, its window, and the page if it is a browser.
+        let place = match &tree {
+            Some(t) if !t.url.is_empty() => format!("In front now: {}, page \"{}\" at {}\n\n", t.app, t.title, t.url.chars().take(160).collect::<String>()),
+            Some(t) => format!("In front now: {}, window \"{}\"\n\n", t.app, t.title),
+            None => String::new(),
+        };
+        let user = format!("{earlier}{place}Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
 
         emit(app, json!({"kind": "status", "state": "thinking"}));
         let think = std::time::Instant::now();

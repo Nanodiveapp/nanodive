@@ -11,7 +11,15 @@ fn scroll(dy: f64) -> Action {
     Action { action: "scroll".into(), dy, ..Default::default() }
 }
 
+/// Without knowing what is on screen.
+#[cfg(test)]
 pub fn parse(input: &str) -> Option<Action> {
+    parse_in(input, None)
+}
+
+/// `page` is the address of the page in front, when there is one. It decides
+/// where "search for ..." goes: someone on Bing means Bing.
+pub fn parse_in(input: &str, page: Option<&str>) -> Option<Action> {
     let mut text = input.trim().trim_end_matches(['.', '!', '?']).trim();
     // Spoken requests start with filler: "ok now", "and then", "please".
     loop {
@@ -25,6 +33,23 @@ pub fn parse(input: &str) -> Option<Action> {
             break;
         }
     }
+    // A spoken address arrives as words: "bing dot com" is bing.com.
+    let spoken = {
+        let mut out = text.to_string();
+        for tld in ["com", "org", "net", "io", "ai", "app", "dev", "co", "uk", "fr", "de", "ma"] {
+            for sep in [format!(" dot {tld}"), format!(" Dot {tld}"), format!(" dot {}", tld.to_uppercase())] {
+                out = out.replace(&sep, &format!(".{tld}"));
+            }
+        }
+        out
+    };
+    let text = spoken.as_str();
+    // Speech recognition sometimes runs "open bing.com" together as "openbing.com".
+    let glued = ["open", "goto"].iter().find_map(|verb| {
+        let rest = text.get(verb.len()..).filter(|_| text.len() > verb.len() && text[..verb.len()].eq_ignore_ascii_case(verb))?;
+        (!rest.starts_with(' ') && rest.contains('.') && !rest.contains(' ')).then(|| format!("open {rest}"))
+    });
+    let text = glued.as_deref().unwrap_or(text);
     let lower_owned = text.to_lowercase();
     let lower = lower_owned.as_str();
 
@@ -74,7 +99,7 @@ pub fn parse(input: &str) -> Option<Action> {
         }
     }
     // "search for red shoes", "google red shoes", "search youtube for lo-fi".
-    if let Some((engine, query)) = search(lower, text) {
+    if let Some((engine, query)) = search(lower, text, page) {
         return Some(Action { action: "open".into(), app: format!("{engine}{}", encode(&query)), ..Default::default() });
     }
     if lower.starts_with("open ") {
@@ -127,28 +152,55 @@ fn site(name: &str) -> Option<String> {
     Some(if name.starts_with("http") { name.to_string() } else if local { format!("http://{plain}") } else { format!("https://{plain}") })
 }
 
-/// A plain web search: which engine, and for what. `text` keeps the user's own capitals.
-fn search(lower: &str, text: &str) -> Option<(&'static str, String)> {
+/// Sites whose own search has a plain address. On one of these, "search
+/// for ..." searches that site, not the web.
+const ENGINES: [(&str, &str); 12] = [
+    ("google.", "https://www.google.com/search?q="),
+    ("bing.com", "https://www.bing.com/search?q="),
+    ("duckduckgo.com", "https://duckduckgo.com/?q="),
+    ("youtube.com", "https://www.youtube.com/results?search_query="),
+    ("amazon.", "https://www.amazon.com/s?k="),
+    ("wikipedia.org", "https://en.wikipedia.org/w/index.php?search="),
+    ("github.com", "https://github.com/search?q="),
+    ("reddit.com", "https://www.reddit.com/search/?q="),
+    ("ebay.", "https://www.ebay.com/sch/i.html?_nkw="),
+    ("stackoverflow.com", "https://stackoverflow.com/search?q="),
+    ("search.brave.com", "https://search.brave.com/search?q="),
+    ("yahoo.com", "https://search.yahoo.com/search?p="),
+];
+
+/// The search address of the site a page belongs to, if it is one we know.
+fn engine_of(page: &str) -> Option<&'static str> {
+    let host = page.split("://").last().unwrap_or(page).split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    ENGINES.iter().find(|(site, _)| host == *site || host.ends_with(&format!(".{site}")) || (site.ends_with('.') && (host.starts_with(site) || host.contains(&format!(".{site}"))))).map(|(_, url)| *url)
+}
+
+/// A search: where, and for what. `text` keeps the user's own capitals.
+/// Naming an engine wins; otherwise the page in front decides; with nothing
+/// to go on it is a web search.
+fn search(lower: &str, text: &str, page: Option<&str>) -> Option<(&'static str, String)> {
     const GOOGLE: &str = "https://www.google.com/search?q=";
     const YOUTUBE: &str = "https://www.youtube.com/results?search_query=";
+    const BING: &str = "https://www.bing.com/search?q=";
     // Searching inside the page in front is a job for the model, not a new search.
     if [" on this page", " in this page", " here", " on this site", " in the search"].iter().any(|w| lower.ends_with(w) || lower.contains(&format!("{w} "))) {
         return None;
     }
     let tail = |prefix: &str| lower.strip_prefix(prefix).map(|_| text[prefix.len()..].trim().to_string()).filter(|q| !q.is_empty());
-    for prefix in ["search youtube for ", "search on youtube for ", "youtube search for ", "find on youtube "] {
+    for (prefix, engine) in [("search youtube for ", YOUTUBE), ("search on youtube for ", YOUTUBE), ("youtube search for ", YOUTUBE), ("search google for ", GOOGLE), ("google for ", GOOGLE), ("google ", GOOGLE), ("search bing for ", BING), ("bing ", BING), ("search the web for ", GOOGLE)] {
         if let Some(q) = tail(prefix) {
-            return Some((YOUTUBE, q));
+            return Some((engine, q));
         }
     }
-    for prefix in ["search google for ", "search the web for ", "search for ", "google for ", "google ", "look up ", "search "] {
+    for prefix in ["search for ", "look up ", "search "] {
         if let Some(q) = tail(prefix) {
-            for (suffix, engine) in [(" on youtube", YOUTUBE), (" in youtube", YOUTUBE), (" on google", GOOGLE), (" in google", GOOGLE)] {
+            for (suffix, engine) in [(" on youtube", YOUTUBE), (" in youtube", YOUTUBE), (" on google", GOOGLE), (" in google", GOOGLE), (" on bing", BING), (" in bing", BING)] {
                 if q.to_lowercase().ends_with(suffix) {
                     return Some((engine, q[..q.len() - suffix.len()].trim().to_string()));
                 }
             }
-            return Some((GOOGLE, q));
+            return Some((page.and_then(engine_of).unwrap_or(GOOGLE), q));
         }
     }
     None
@@ -188,6 +240,10 @@ mod tests {
     fn spoken_follow_ups_run_at_once() {
         assert_eq!(parse("go to google").unwrap().app, "https://www.google.com");
         assert_eq!(parse("Ok now go to github.com").unwrap().app, "https://github.com");
+        assert_eq!(parse("openbing.com").unwrap().app, "https://bing.com");
+        assert_eq!(parse("open Bing dot com").unwrap().app, "https://bing.com");
+        assert_eq!(parse("go to example dot org").unwrap().app, "https://example.org");
+        assert_eq!(parse("OpenBing.com.").unwrap().app, "https://bing.com");
         assert_eq!(parse("open localhost:8899/register").unwrap().app, "http://localhost:8899/register");
         assert_eq!(parse("now search for Red shoes size 42").unwrap().app, "https://www.google.com/search?q=Red+shoes+size+42");
         assert_eq!(parse("google what's the weather?").unwrap().app, "https://www.google.com/search?q=what%27s+the+weather");
@@ -198,6 +254,24 @@ mod tests {
         assert!(parse("now click on the third result").is_none());
         assert!(parse("go to the settings page").is_none());
         assert!(parse("go to register").is_none());
+    }
+
+    #[test]
+    fn search_follows_the_page_in_front() {
+        let on = |page: &str, said: &str| parse_in(said, Some(page)).map(|a| a.app);
+        assert_eq!(on("https://www.bing.com/", "search for best seo tools").unwrap(), "https://www.bing.com/search?q=best+seo+tools");
+        assert_eq!(on("https://www.bing.com/search?q=old", "now search for cats").unwrap(), "https://www.bing.com/search?q=cats");
+        assert_eq!(on("https://www.youtube.com/watch?v=1", "search for lo-fi").unwrap(), "https://www.youtube.com/results?search_query=lo-fi");
+        assert_eq!(on("https://www.amazon.co.uk/", "search for usb cable").unwrap(), "https://www.amazon.com/s?k=usb+cable");
+        assert_eq!(on("https://duckduckgo.com/", "search for rust").unwrap(), "https://duckduckgo.com/?q=rust");
+        // Naming an engine wins over where you are.
+        assert_eq!(on("https://www.bing.com/", "google best seo tools").unwrap(), "https://www.google.com/search?q=best+seo+tools");
+        assert_eq!(on("https://www.google.com/", "search for cats on bing").unwrap(), "https://www.bing.com/search?q=cats");
+        // A site we do not know, or nothing in front: the web.
+        assert_eq!(on("https://example.org/article", "search for cats").unwrap(), "https://www.google.com/search?q=cats");
+        assert_eq!(parse("search for cats").unwrap().app, "https://www.google.com/search?q=cats");
+        assert!(engine_of("https://notbing.com.evil.example/").is_none());
+        assert!(engine_of("https://mybing.com/").is_none());
     }
 }
 

@@ -15,6 +15,9 @@ pub struct Recorder {
     /// Loudness of the most recent audio, 0 to 1, stored as f32 bits.
     level: Arc<AtomicU32>,
     active: Arc<AtomicBool>,
+    /// Set to drop all but the last moment of what has been recorded, without
+    /// closing the microphone. Used while waiting through long silences.
+    forget: Arc<AtomicBool>,
 }
 
 /// Names of the microphones on this computer.
@@ -30,6 +33,12 @@ impl Recorder {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
+    /// Throws away the silence recorded so far. The microphone stays open, so
+    /// nothing said next is cut off.
+    pub fn forget(&self) {
+        self.forget.store(true, Ordering::Relaxed);
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Relaxed)
     }
@@ -42,8 +51,9 @@ impl Recorder {
         }
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-        let (device, level) = (device.to_string(), self.level.clone());
-        let handle = std::thread::spawn(move || record(&device, level, stop_rx, ready_tx));
+        let (device, level, forget) = (device.to_string(), self.level.clone(), self.forget.clone());
+        forget.store(false, Ordering::Relaxed);
+        let handle = std::thread::spawn(move || record(&device, level, forget, stop_rx, ready_tx));
         match ready_rx.recv() {
             Ok(Ok(())) => {
                 self.active.store(true, Ordering::Relaxed);
@@ -65,7 +75,7 @@ impl Recorder {
     }
 }
 
-fn record(wanted: &str, level: Arc<AtomicU32>, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<(), String>>) -> Vec<f32> {
+fn record(wanted: &str, level: Arc<AtomicU32>, forget: Arc<AtomicBool>, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<(), String>>) -> Vec<f32> {
     let fail = |msg: String| {
         let _ = ready.send(Err(msg));
         Vec::new()
@@ -91,8 +101,14 @@ fn record(wanted: &str, level: Arc<AtomicU32>, stop: mpsc::Receiver<()>, ready: 
     let on_error = |e| eprintln!("microphone stream error: {e}");
 
     // Mixes interleaved frames down to mono.
-    fn push<T: Copy>(buf: &Mutex<Vec<f32>>, level: &AtomicU32, data: &[T], channels: usize, cap: usize, conv: impl Fn(T) -> f32) {
+    fn push<T: Copy>(buf: &Mutex<Vec<f32>>, level: &AtomicU32, forget: &AtomicBool, data: &[T], channels: usize, cap: usize, conv: impl Fn(T) -> f32) {
         let mut b = buf.lock().unwrap();
+        if forget.swap(false, Ordering::Relaxed) {
+            // Keep the last second and a half: the start of a word may already be in it.
+            let keep = cap / MAX_SECONDS * 3 / 2;
+            let drop = b.len().saturating_sub(keep);
+            b.drain(..drop);
+        }
         if b.len() >= cap {
             return;
         }
@@ -108,10 +124,11 @@ fn record(wanted: &str, level: Arc<AtomicU32>, stop: mpsc::Receiver<()>, ready: 
     let stream_config: cpal::StreamConfig = config.clone().into();
     let b = buf.clone();
     let (l1, l2, l3) = (level.clone(), level.clone(), level);
+    let (f1, f2, f3) = (forget.clone(), forget.clone(), forget);
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => device.build_input_stream(&stream_config, move |d: &[f32], _: &_| push(&b, &l1, d, channels, cap, |s| s), on_error, None),
-        cpal::SampleFormat::I16 => device.build_input_stream(&stream_config, move |d: &[i16], _: &_| push(&b, &l2, d, channels, cap, |s| s as f32 / 32768.0), on_error, None),
-        cpal::SampleFormat::U16 => device.build_input_stream(&stream_config, move |d: &[u16], _: &_| push(&b, &l3, d, channels, cap, |s| (s as f32 - 32768.0) / 32768.0), on_error, None),
+        cpal::SampleFormat::F32 => device.build_input_stream(&stream_config, move |d: &[f32], _: &_| push(&b, &l1, &f1, d, channels, cap, |s| s), on_error, None),
+        cpal::SampleFormat::I16 => device.build_input_stream(&stream_config, move |d: &[i16], _: &_| push(&b, &l2, &f2, d, channels, cap, |s| s as f32 / 32768.0), on_error, None),
+        cpal::SampleFormat::U16 => device.build_input_stream(&stream_config, move |d: &[u16], _: &_| push(&b, &l3, &f3, d, channels, cap, |s| (s as f32 - 32768.0) / 32768.0), on_error, None),
         other => return fail(format!("Unsupported microphone format: {other:?}")),
     };
     let stream = match stream {
