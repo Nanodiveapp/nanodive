@@ -72,7 +72,13 @@ Fold the bar down to one round button. A small pill shows what Nanodive is doing
 
 ## Install
 
-Download the latest build from [Releases](https://github.com/xindex2/nanodive/releases/latest), open it, and follow the short setup: pick a model, set up voice, grant permissions.
+From a terminal on macOS or Linux (no sudo):
+
+```bash
+curl -fsSL https://nanodive.app/install.sh | sh
+```
+
+Or download the latest build from [Releases](https://github.com/xindex2/nanodive/releases/latest). Then open it and follow the short setup: pick a model, set up voice, grant permissions.
 
 On macOS, grant **Screen Recording** and **Accessibility** when asked (Settings, Permissions shows what is missing), then reopen the app.
 
@@ -127,7 +133,7 @@ API keys are stored in the app's config file on your computer, readable only by 
 
 ## Mobile control `PRO`
 
-<img src="docs/dashboard.png" width="820" alt="The Nanodive dashboard in a browser, showing a live view of a computer and the steps of a task">
+<img src="docs/mobile.png" width="260" align="right" alt="The Nanodive dashboard on a phone: live view of the computer, the steps it took, and a box to type or speak a task">
 
 Mobile control is off until you sign in under Settings, Mobile control. The app then connects out to [nanodive.app](https://nanodive.app); you open the site on your phone, sign in with the same account, and pick your computer. Only your own account can reach it, the bar shows a REMOTE badge while it is on, and nothing listens on your network.
 
