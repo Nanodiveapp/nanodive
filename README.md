@@ -119,12 +119,18 @@ The model is told never to enter passwords or payment details, and to ask before
 
 Default shortcuts: <kbd>⌥</kbd><kbd>Space</kbd> show or hide, <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> talk, <kbd>⌥</kbd><kbd>Esc</kbd> stop on macOS; <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Space</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>V</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Esc</kbd> on Windows and Linux.
 
+## Speed
+
+Each round costs one model reply plus about half a second of Nanodive's own time. Two things keep the number of rounds low: listed controls are pressed directly, and several actions travel in one reply.
+
+Measured on an Intel MacBook Pro with a scripted model that answers in 0.5 s: "open Calculator, press 1 2 8 × 4 =, report the answer" is 7 actions in 3 model replies and takes 6.1 s end to end. With one action per reply and pixel clicks, the same job took about 19 s. With a real model, add its own reply time for each of the 3 replies. The step list in the bar shows the thinking time of every reply, so you can see what your model costs.
+
 ## What leaves your computer
 
 | Setup | Sent | To |
 |---|---|---|
 | Local model (Ollama, LM Studio) + local Whisper | Nothing | |
-| Cloud model | Your task and screenshots | The provider you chose |
+| Cloud model | Your task, screenshots and, in Background mode, the names of the front app's controls | The provider you chose |
 | Codex CLI or Claude Code | Your task and screenshots | OpenAI or Anthropic, through that program |
 | Provider transcription | Your recording | The provider you chose |
 | Mobile control on | Screen frames and step text | Nanodive Cloud, then the browser you signed in from. Not stored. |

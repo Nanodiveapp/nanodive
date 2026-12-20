@@ -1,4 +1,5 @@
 //! The loop: look at the screen, ask the model for one action, do it, repeat.
+use crate::ax;
 use crate::{input, input::Act, providers, quick, screen, AppState};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,11 @@ pub struct Action {
     pub say: String,
     /// Set by the model when the action sends, deletes, pays or enters a secret.
     pub risk: String,
+    /// The number of a listed control, for "press" and "set".
+    pub id: Option<usize>,
+    /// The name of that control, filled in from the list for display.
+    #[serde(skip_deserializing)]
+    pub target: String,
 }
 
 impl Action {
@@ -34,6 +40,8 @@ impl Action {
             _ => String::new(),
         };
         match self.action.as_str() {
+            "press" => format!("Press \"{}\"", self.target),
+            "set" => format!("Fill \"{}\" with \"{}\"", self.target, short(&self.text, 40)),
             "click" => format!("Click{at}"),
             "double_click" => format!("Double-click{at}"),
             "right_click" => format!("Right-click{at}"),
@@ -57,18 +65,37 @@ fn short(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { format!("{}…", s.chars().take(max).collect::<String>()) }
 }
 
-/// Finds the JSON object in a model reply, which may be wrapped in prose or code fences.
-pub fn parse_action(reply: &str) -> Result<Action, String> {
+/// The most actions taken from one reply.
+const MAX_BATCH: usize = 6;
+
+/// Finds the JSON object in a model reply, which may be wrapped in prose or
+/// code fences. A reply is one action, or `{"thought": ..., "actions": [...]}`.
+pub fn parse_actions(reply: &str) -> Result<Vec<Action>, String> {
     let start = reply.find('{').ok_or("no JSON object in the reply")?;
     let end = reply.rfind('}').ok_or("no JSON object in the reply")?;
     if end < start {
         return Err("no JSON object in the reply".into());
     }
-    let action: Action = serde_json::from_str(&reply[start..=end]).map_err(|e| e.to_string())?;
-    if action.action.is_empty() {
+    let value: Value = serde_json::from_str(&reply[start..=end]).map_err(|e| e.to_string())?;
+    let mut list: Vec<Action> = match value.get("actions") {
+        Some(Value::Array(items)) => items.iter().take(MAX_BATCH).map(|v| serde_json::from_value(v.clone())).collect::<Result<_, _>>().map_err(|e| e.to_string())?,
+        _ => vec![serde_json::from_value(value.clone()).map_err(|e| e.to_string())?],
+    };
+    // A thought written once for the whole list belongs to its first action.
+    if let (Some(first), Some(thought)) = (list.first_mut(), value["thought"].as_str()) {
+        if first.thought.is_empty() {
+            first.thought = thought.to_string();
+        }
+    }
+    if list.is_empty() || list.iter().any(|a| a.action.is_empty()) {
         return Err("the reply has no \"action\"".into());
     }
-    Ok(action)
+    Ok(list)
+}
+
+#[cfg(test)]
+pub fn parse_action(reply: &str) -> Result<Action, String> {
+    parse_actions(reply).map(|mut list| list.remove(0))
 }
 
 fn system_prompt(w: u32, h: u32) -> String {
@@ -79,7 +106,9 @@ Reply with one JSON object and nothing else, for example:
 {{"thought":"The search field is at the top.","action":"click","x":640,"y":52}}
 
 Actions:
-- click, double_click, right_click: x, y (pixel coordinates in the screenshot)
+- press: id (presses a control from the numbered list, when one is given: exact, and the fastest way to act)
+- set: id, text (replaces the text of a listed field)
+- click, double_click, right_click: x, y (pixel coordinates in the screenshot; for things that are not in the list)
 - move: x, y (hover without clicking, to reveal a menu or tooltip)
 - drag: x, y (start) and x2, y2 (end), for sliders, moving files or windows, and selecting
 - type: text (typed into the focused field; add x, y to click a field first)
@@ -90,7 +119,10 @@ Actions:
 - done: say (one or two sentences for the user: the result, or the answer to their question)
 - ask: say (a question for the user, when you cannot continue without them)
 
-One action per reply. Prefer "open" and keyboard shortcuts to hunting for icons. Click the centre of a control, not its edge. Each past action says whether the screen changed afterwards: if it did not, the action missed, so do something different instead of repeating it. Look at the screenshot before deciding, and answer with "done" as soon as the task is complete or the answer is visible; do not keep exploring.
+To save time, when the next few actions do not depend on seeing the result of the one before (pressing several listed controls, clicking a field then typing then pressing enter), reply with several at once:
+{{"thought":"Enter the sum.","actions":[{{"action":"press","id":3}},{{"action":"press","id":7}},{{"action":"key","keys":"enter"}}]}}
+At most 6, and never put "done" in a list unless nothing needs checking. Otherwise reply with one action.
+Prefer listed controls, "open" and keyboard shortcuts to hunting for icons by pixel. Click the centre of a control, not its edge. Each past action says whether the screen changed afterwards: if it did not, the action missed, so do something different instead of repeating it. Look at the screenshot before deciding, and answer with "done" as soon as the task is complete or the answer is visible; do not keep exploring.
 Never type passwords or payment details, and never confirm a purchase, a payment, sending a message, or deleting something unless the task explicitly says to; use "ask" instead.
 When the task does say to, add "risk" to that action: "send" (sends or posts something, submits a form), "delete" (removes something), "pay" (spends money) or "password" (types a secret). The user gets a few seconds to cancel it.
 Operating system: {os}."#,
@@ -106,7 +138,7 @@ pub fn risk_of(a: &Action) -> Option<&'static str> {
     if let Some(kind) = KINDS.iter().find(|k| a.risk.eq_ignore_ascii_case(k)) {
         return Some(kind);
     }
-    if !matches!(a.action.as_str(), "click" | "double_click" | "key" | "type") {
+    if !matches!(a.action.as_str(), "click" | "double_click" | "key" | "type" | "press" | "set") {
         return None;
     }
     if a.action == "key" {
@@ -120,7 +152,7 @@ pub fn risk_of(a: &Action) -> Option<&'static str> {
             return Some("delete");
         }
     }
-    let said = format!("{} {}", a.thought, if a.action == "type" { "" } else { a.text.as_str() }).to_lowercase();
+    let said = format!("{} {}", a.thought, a.target).to_lowercase();
     let words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
     if any(&["password", "passcode", "passphrase"]) {
@@ -159,10 +191,10 @@ async fn decision(state: &AppState, limit: Option<Duration>) -> Option<bool> {
 /// True while the user is moving the mouse themselves.
 async fn user_is_moving(app: &AppHandle) -> bool {
     let first = on_main(app, input::pointer).await.ok().flatten();
-    tokio::time::sleep(Duration::from_millis(130)).await;
+    tokio::time::sleep(Duration::from_millis(70)).await;
     let second = on_main(app, input::pointer).await.ok().flatten();
     match (first, second) {
-        (Some(a), Some(b)) => (a.0 - b.0).abs() + (a.1 - b.1).abs() > 6,
+        (Some(a), Some(b)) => (a.0 - b.0).abs() + (a.1 - b.1).abs() > 4,
         _ => false,
     }
 }
@@ -184,7 +216,14 @@ pub async fn on_main<T: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> T +
     rx.await.map_err(|e| e.to_string())
 }
 
-async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>) -> Result<(), String> {
+async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>, tree: Option<&ax::Tree>) -> Result<(), String> {
+    // A listed control is pressed or filled in directly: the pointer stays where the user left it.
+    if matches!(a.action.as_str(), "press" | "set") {
+        let element = a.id.and_then(|id| tree?.get(id)).ok_or("that control is not in the list; use click with x and y instead")?;
+        let _ = app.emit("pointer", json!({"x": element.cx, "y": element.cy, "action": "click", "points": true}));
+        tokio::time::sleep(Duration::from_millis(90)).await;
+        return if a.action == "press" { element.press() } else { element.set_text(&a.text) };
+    }
     let at = match (a.x, a.y, map) {
         (Some(x), Some(y), Some(m)) => Some(m.to_screen(x, y)),
         _ => None,
@@ -213,7 +252,10 @@ async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>) -> Resul
         }
         "open" => {
             let target = if a.app.is_empty() { a.text.clone() } else { a.app.clone() };
-            return tokio::task::spawn_blocking(move || input::open(&target)).await.map_err(|e| e.to_string())?;
+            tokio::task::spawn_blocking(move || input::open(&target)).await.map_err(|e| e.to_string())??;
+            // An app needs a moment to come to the front and draw its window.
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            return Ok(());
         }
         "wait" => {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -228,7 +270,7 @@ async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>) -> Resul
         // Show where the action will land a moment before it happens.
         if let Some((x, y)) = at {
             let _ = app.emit("pointer", json!({"x": x, "y": y, "action": a.action}));
-            tokio::time::sleep(Duration::from_millis(170)).await;
+            tokio::time::sleep(Duration::from_millis(110)).await;
         }
         crate::bubble_passthrough(app, true);
     }
@@ -250,14 +292,16 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
     state.stop.store(false, Ordering::SeqCst);
     crate::hush(&state);
     emit(&app, json!({"kind": "start", "task": task, "source": source}));
+    let started = std::time::Instant::now();
     let result = run_inner(&app, &task, source).await;
+    let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
     state.running.store(false, Ordering::SeqCst);
     match result {
         Ok(message) => {
             if state.cfg.lock().unwrap().ui.speak {
                 crate::speak(&state, &message);
             }
-            emit(&app, json!({"kind": "done", "message": message}))
+            emit(&app, json!({"kind": "done", "message": message, "seconds": seconds}))
         }
         Err(message) => emit(&app, json!({"kind": "error", "message": message})),
     }
@@ -279,7 +323,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         if cfg.dry_run {
             return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
         }
-        execute(app, &action, None).await?;
+        execute(app, &action, None, None).await?;
         return Ok("Done.".into());
     }
 
@@ -289,13 +333,29 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     // same action has now failed to change it.
     let mut before: Option<(Vec<u8>, String)> = None;
     let mut stuck = 0;
+    let mut n = 0;
+    let capture = || async { tokio::task::spawn_blocking(|| screen::capture(1280, 60)).await.map_err(|e| e.to_string())? };
 
-    for n in 1..=cfg.max_steps {
+    for _turn in 1..=cfg.max_steps {
         if stopped() {
             return Ok("Stopped.".into());
         }
         emit(app, json!({"kind": "status", "state": "looking"}));
-        let shot = tokio::task::spawn_blocking(|| screen::capture(1280, 60)).await.map_err(|e| e.to_string())??;
+        let look = std::time::Instant::now();
+        // The controls of the front app are read while the screenshot is taken.
+        let controls = cfg.background.then(|| tokio::task::spawn_blocking(ax::snapshot));
+        let mut shot = capture().await?;
+        if let Some((sig, _)) = &before {
+            // Nothing moved yet? Slow apps need a moment: look once more before judging.
+            if !screen::changed(sig, &shot.sig) {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                shot = capture().await?;
+            }
+        }
+        let tree = match controls {
+            Some(task) => task.await.ok().flatten(),
+            None => None,
+        };
         if let Some((sig, label)) = before.take() {
             let moved = screen::changed(&sig, &shot.sig);
             if let Some(last) = history.last_mut() {
@@ -308,73 +368,104 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                 ));
             }
         }
+        let look_ms = look.elapsed().as_millis() as u64;
         let b64 = base64::engine::general_purpose::STANDARD.encode(&shot.jpeg);
         let past = if history.is_empty() { "none yet".to_string() } else { history.join("\n") };
-        let user = format!("Task: {task}\n\nActions so far:\n{past}\n\nWhat is the next action?");
+        let listed = match &tree {
+            Some(t) => format!("\n\nControls of {} you can use by number with \"press\" and \"set\":\n{}", t.app, t.describe()),
+            None => String::new(),
+        };
+        let user = format!("Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
 
         emit(app, json!({"kind": "status", "state": "thinking"}));
+        let think = std::time::Instant::now();
         let system = system_prompt(shot.w, shot.h);
         let reply = tokio::select! {
             r = providers::chat(&state.http, &provider, &system, &user, Some(&b64)) => r?,
             _ = state.stop_signal.notified() => return Ok("Stopped.".into()),
         };
+        let think_ms = think.elapsed().as_millis() as u64;
         if stopped() {
             return Ok("Stopped.".into());
         }
 
-        let action = match parse_action(&reply) {
-            Ok(a) => a,
+        let mut actions = match parse_actions(&reply) {
+            Ok(list) => list,
             Err(e) => {
-                history.push(format!("{n}. (your reply was not valid: {e}. Reply with one JSON object.)"));
+                history.push(format!("(your reply was not valid: {e}. Reply with one JSON object.)"));
                 continue;
             }
         };
-        match action.action.as_str() {
-            "done" | "ask" => {
+        for a in actions.iter_mut() {
+            if let Some(element) = a.id.and_then(|id| tree.as_ref()?.get(id)) {
+                a.target = element.label.clone();
+            }
+        }
+        let batch = actions.len();
+        let mut last_label = String::new();
+        for (i, action) in actions.iter().enumerate() {
+            if matches!(action.action.as_str(), "done" | "ask") {
                 let say = if action.say.is_empty() { action.thought.clone() } else { action.say.clone() };
                 return Ok(if say.is_empty() { "Done.".into() } else { say });
             }
-            _ => {}
-        }
-        emit(app, json!({"kind": "step", "n": n, "label": action.label(), "thought": action.thought}));
-
-        if cfg.dry_run {
-            return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
-        }
-        // The user has taken the mouse: hold everything until they say go.
-        if cfg.pause_on_input && user_is_moving(app).await {
-            emit(app, json!({"kind": "paused"}));
-            if decision(&state, None).await != Some(true) {
+            n += 1;
+            // The time spent looking and thinking belongs to the first action of the reply.
+            let timing = if i == 0 { json!({"look": look_ms, "think": think_ms, "batch": batch}) } else { Value::Null };
+            emit(app, json!({"kind": "step", "n": n, "label": action.label(), "thought": action.thought, "ms": timing}));
+            if cfg.dry_run {
+                return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
+            }
+            if stopped() {
                 return Ok("Stopped.".into());
             }
-            // The screen may be different now, so look again instead of acting on an old picture.
-            history.push(format!("{n}. (the user paused before \"{}\" and has now continued; look at the screen again)", action.label()));
-            continue;
-        }
-        // A few seconds to cancel anything that cannot be taken back.
-        if cfg.confirm_risky {
-            if let Some(risk) = risk_of(&action) {
-                emit(app, json!({"kind": "confirm", "risk": risk, "label": action.label(), "thought": action.thought, "seconds": CONFIRM_SECONDS}));
-                if decision(&state, Some(Duration::from_secs(CONFIRM_SECONDS))).await == Some(false) {
-                    return Ok(format!("Cancelled before \"{}\". Nothing was done for that step.", action.label()));
+            // The user has taken the mouse: hold everything until they say go.
+            if cfg.pause_on_input && user_is_moving(app).await {
+                emit(app, json!({"kind": "paused"}));
+                if decision(&state, None).await != Some(true) {
+                    return Ok("Stopped.".into());
+                }
+                // The screen may be different now, so look again instead of acting on an old picture.
+                history.push(format!("{n}. (the user paused before \"{}\" and has now continued; look at the screen again)", action.label()));
+                break;
+            }
+            // A few seconds to cancel anything that cannot be taken back.
+            if cfg.confirm_risky {
+                if let Some(risk) = risk_of(action) {
+                    emit(app, json!({"kind": "confirm", "risk": risk, "label": action.label(), "thought": action.thought, "seconds": CONFIRM_SECONDS}));
+                    if decision(&state, Some(Duration::from_secs(CONFIRM_SECONDS))).await == Some(false) {
+                        return Ok(format!("Cancelled before \"{}\". Nothing was done for that step.", action.label()));
+                    }
                 }
             }
-        }
-        let outcome = match execute(app, &action, Some(shot.map)).await {
-            Ok(()) => "ok".to_string(),
-            Err(e) => {
-                // Shown to the user, and told to the model so it can try something else.
-                emit(app, json!({"kind": "note", "message": e}));
-                format!("failed: {e}")
+            let failed = match execute(app, action, Some(shot.map), tree.as_ref()).await {
+                Ok(()) => {
+                    history.push(format!("{n}. {} -> ok", action.label()));
+                    false
+                }
+                Err(e) => {
+                    // Shown to the user, and told to the model so it can try something else.
+                    emit(app, json!({"kind": "note", "message": e}));
+                    history.push(format!("{n}. {} -> failed: {e}", action.label()));
+                    true
+                }
+            };
+            if action.action != "wait" {
+                last_label = action.label();
             }
-        };
-        history.push(format!("{n}. {} -> {outcome}", action.label()));
-        if action.action != "wait" {
-            before = Some((shot.sig, action.label()));
+            // The rest of the list assumed this one worked.
+            if failed {
+                break;
+            }
+            if i + 1 < batch {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
         }
-        tokio::time::sleep(Duration::from_millis(550)).await;
+        if !last_label.is_empty() {
+            before = Some((shot.sig, last_label));
+        }
+        tokio::time::sleep(Duration::from_millis(180)).await;
     }
-    Ok(format!("Stopped after {} steps without finishing. Raise the limit in Settings or give a smaller task.", cfg.max_steps))
+    Ok(format!("Stopped after {} rounds without finishing. Raise the limit in Settings or give a smaller task.", cfg.max_steps))
 }
 
 #[cfg(test)]
@@ -387,6 +478,21 @@ mod tests {
         assert_eq!((a.action.as_str(), a.x, a.y), ("click", Some(10.0), Some(20.5)));
         let b = parse_action("Sure!\n```json\n{\"action\":\"key\",\"keys\":\"cmd+t\"}\n```").unwrap();
         assert_eq!(b.keys, "cmd+t");
+    }
+
+    #[test]
+    fn a_reply_may_hold_several_actions() {
+        let list = parse_actions(r#"{"thought":"Enter the sum.","actions":[{"action":"press","id":3},{"action":"key","keys":"enter"}]}"#).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].action.as_str(), list[0].id, list[0].thought.as_str()), ("press", Some(3), "Enter the sum."));
+        assert_eq!(list[1].keys, "enter");
+        let many = format!(r#"{{"actions":[{}]}}"#, vec![r#"{"action":"wait"}"#; 20].join(","));
+        assert_eq!(parse_actions(&many).unwrap().len(), MAX_BATCH);
+        assert!(parse_actions(r#"{"actions":[]}"#).is_err());
+        assert!(parse_actions(r#"{"actions":[{"thought":"x"}]}"#).is_err());
+        let named = Action { action: "press".into(), target: "Send".into(), ..Default::default() };
+        assert_eq!(named.label(), "Press \"Send\"");
+        assert_eq!(risk_of(&named), Some("send"), "the control's own name counts");
     }
 
     #[test]

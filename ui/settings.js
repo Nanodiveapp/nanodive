@@ -622,10 +622,13 @@ async function renderPermissions() {
 function renderGeneral() {
   $("dry-run").checked = S.config.dry_run;
   $("confirm-risky").checked = S.config.confirm_risky;
+  $("background").checked = S.config.background;
+  $("background-row").hidden = S.os !== "macos";
   $("pause-input").checked = S.config.pause_on_input;
   $("show-capture").checked = S.config.show_in_capture;
   $("max-steps").value = S.config.max_steps;
 }
+$("background").addEventListener("change", (e) => { S.config.background = e.target.checked; save(); });
 $("confirm-risky").addEventListener("change", (e) => { S.config.confirm_risky = e.target.checked; save(); });
 $("pause-input").addEventListener("change", (e) => { S.config.pause_on_input = e.target.checked; save(); });
 $("dry-run").addEventListener("change", (e) => { S.config.dry_run = e.target.checked; save(); });
@@ -649,3 +652,36 @@ $("max-steps").addEventListener("change", (e) => {
   if (!S.config.onboarded) startSetup();
   else if (S.start_tab && $("tab-" + S.start_tab)) showTab(S.start_tab);
 })();
+
+
+// ---- an icon on every button -------------------------------------------------
+// Buttons are made in many places, so icons are added in one: each button gets
+// the icon that matches what it says.
+const BUTTON_ICONS = [
+  [/download|pull/i, '<path d="M12 4v12M6 11l6 6 6-6M5 21h14"/>'],
+  [/remove|delete|clear/i, '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>'],
+  [/sign in/i, '<path d="M14 4h5v16h-5M3 12h11M10 8l4 4-4 4"/>'],
+  [/sign out/i, '<path d="M10 4H5v16h5M21 12H10M17 8l4 4-4 4"/>'],
+  [/refresh|again|retry/i, '<path d="M20 11a8 8 0 10-2.300 6M20 4v7h-7"/>'],
+  [/copy/i, '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 011-1h10"/>'],
+  [/record|listen/i, '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>'],
+  [/test capture|show it|preview/i, '<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'],
+  [/^test/i, '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'],
+  [/run setup|start/i, '<path d="M6 4l14 8-14 8z"/>'],
+  [/get a key/i, '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>'],
+  [/system settings|open/i, '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>'],
+  [/next|continue|done|finish/i, '<path d="M5 12h14M13 6l6 6-6 6"/>'],
+  [/back/i, '<path d="M19 12H5M11 6l-6 6 6 6"/>'],
+  [/skip/i, '<path d="M5 5l8 7-8 7zM18 5v14"/>'],
+  [/in use|saved/i, '<path d="M5 12l5 5 9-10"/>'],
+];
+function iconize(button) {
+  if (button.querySelector("svg")) return;
+  const label = button.textContent.trim();
+  const match = BUTTON_ICONS.find(([test]) => test.test(label));
+  if (!match) return;
+  button.insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${match[1]}</svg>`);
+}
+const iconizeAll = () => document.querySelectorAll("button.btn").forEach(iconize);
+new MutationObserver(iconizeAll).observe(document.body, { childList: true, subtree: true, characterData: true });
+iconizeAll();

@@ -154,6 +154,9 @@ pub struct Config {
     /// Count down, with a way to cancel, before an action that sends,
     /// deletes, pays or enters a secret.
     pub confirm_risky: bool,
+    /// Read the front app's controls and press them directly, so the pointer
+    /// does not move (macOS).
+    pub background: bool,
     /// Hold the task while the user is moving the mouse.
     pub pause_on_input: bool,
     /// Let screenshots and recordings include the bar (for demos). Off by
@@ -177,6 +180,7 @@ impl Default for Config {
             dry_run: false,
             confirm_risky: true,
             pause_on_input: true,
+            background: cfg!(target_os = "macos"),
             show_in_capture: false,
             hotkeys: Hotkeys::default(),
             bubble: BubbleCfg::default(),

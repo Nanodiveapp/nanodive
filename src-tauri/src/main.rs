@@ -3,6 +3,7 @@
 
 mod agent;
 mod audio;
+mod ax;
 mod cli;
 mod config;
 mod input;

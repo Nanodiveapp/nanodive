@@ -156,6 +156,8 @@ function addStep(ev) {
   const body = el("div");
   body.append(el("b", null, ev.label));
   if (ev.thought) body.append(el("small", null, ev.thought));
+  // How long the model took for this reply, and how many actions it covered.
+  if (ev.ms) body.append(el("small", "ms", `${(ev.ms.think / 1000).toFixed(1)} s thinking` + (ev.ms.batch > 1 ? ` · ${ev.ms.batch} actions in one go` : "")));
   card.append(el("span", "n", ev.instant ? "⚡" : String(ev.n)), body);
   add(card);
 }
@@ -281,6 +283,7 @@ listen("agent", ({ payload: ev }) => {
       setBusy(false);
       setState("done", 3000);
       add(el("div", "card done", ev.message));
+      if (ev.seconds != null && stepCount) add(el("div", "card status plain", `${stepCount} action${stepCount === 1 ? "" : "s"} in ${ev.seconds} s`));
       caption(ev.message, "done", readTime(ev.message));
       break;
     case "error":

@@ -173,6 +173,8 @@ body.overlay { background: transparent; overflow: hidden; pointer-events: none; 
 .card.step b { font-weight: 600; }
 .card.step small { display: block; color: var(--muted); margin-top: 2px; }
 .card.status { background: none; border: 0; color: var(--muted); padding: 2px 4px; font-size: 13px; }
+.card.step small.ms { color: var(--accent); opacity: 0.85; font-size: 11px; }
+.card.status.plain::after { content: none; }
 .card.status::after { content: "…"; animation: blink 1.2s steps(3) infinite; }
 @keyframes blink { 50% { opacity: 0.3; } }
 .card.done { border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.09); }
@@ -280,3 +282,54 @@ details.hint summary { cursor: pointer; margin-top: 14px; }
 #ob-dots i.done { background: var(--ok); }
 #ob-title { font-weight: 700; }
 #ob-text { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+/* ---------- settings, in the paper look of nanodive.app ---------- */
+@font-face { font-family: "Caveat"; src: url("fonts/caveat-700.woff2") format("woff2"); font-weight: 700; }
+body.settings {
+  --bg: #fbf7ee; --panel: #ffffff; --panel-2: #f3ecdc; --line: rgba(27, 31, 42, 0.18); --text: #1b1f2a; --muted: #5b6474;
+  --accent-lite: #0369a1; --ink: #1b1f2a; --sun: #ffd84d; --coral: #ff7a59; --ok: #12a05c; --bad: #d92d20; --warn: #b45309;
+  color: var(--text); color-scheme: light; background-color: var(--bg);
+  background-image: radial-gradient(rgba(27, 31, 42, 0.1) 1px, transparent 1px); background-size: 22px 22px;
+}
+.settings ::selection { background: var(--sun); }
+.settings nav { background: #fff; border-right: 2px solid var(--ink); }
+.settings nav .brand { font-size: 18px; }
+.settings nav .brand img { border-radius: 8px; box-shadow: 2px 2px 0 var(--ink); }
+.settings nav button { color: var(--text); font-weight: 500; border: 2px solid transparent; }
+.settings nav button:hover { background: var(--panel-2); color: var(--text); }
+.settings nav button.on { background: var(--sun); border-color: var(--ink); box-shadow: 3px 3px 0 var(--ink); font-weight: 700; color: var(--ink); }
+.settings nav button.on svg { color: var(--ink); }
+.settings main h1 { font-size: 26px; letter-spacing: -0.02em; }
+.settings main h2 { font-family: "Caveat", "Bradley Hand", "Segoe Print", cursive; text-transform: none; letter-spacing: 0; font-size: 22px; color: var(--coral); transform: rotate(-1.5deg); display: inline-block; margin: 24px 0 4px; }
+.settings main p.lead { color: #3a4252; }
+.settings .panel { border: 2px solid var(--ink); border-radius: 16px; box-shadow: 4px 4px 0 var(--ink); }
+.settings .prov { background: #fff; border: 2px solid var(--ink); border-radius: 14px; box-shadow: 3px 3px 0 var(--ink); transition: transform 0.1s, box-shadow 0.1s; }
+.settings .prov:hover { border-color: var(--ink); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
+.settings .prov.on { background: var(--sun); border-color: var(--ink); box-shadow: 4px 4px 0 var(--accent); }
+.settings .prov .tag { color: #3a4252; }
+.settings .prov .ready { width: 9px; height: 9px; border: 1.5px solid var(--ink); }
+.settings .picon { box-shadow: none; border: 1.5px solid var(--ink); }
+.settings input[type="text"], .settings input[type="password"], .settings input[type="number"], .settings select { background: #fff; border: 2px solid var(--ink); border-radius: 10px; color: var(--text); }
+.settings input:focus, .settings select:focus { border-color: var(--accent); }
+.settings .btn { background: #fff; border: 2px solid var(--ink); border-radius: 10px; box-shadow: 3px 3px 0 var(--ink); font-weight: 600; color: var(--ink); display: inline-flex; align-items: center; gap: 7px; transition: transform 0.1s, box-shadow 0.1s; }
+.settings .btn:hover { border-color: var(--ink); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
+.settings .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.settings .btn.primary { background: var(--accent); border: 2px solid var(--ink); color: #fff; }
+.settings .btn.ghost { background: var(--panel-2); }
+.settings .btn svg { width: 15px; height: 15px; flex: none; }
+.settings .rowline { border-bottom: 1.5px dashed rgba(27, 31, 42, 0.25); }
+.settings .rowline .sub, .settings .hint, .settings .field > label { color: #4a5364; }
+.settings .hint a, .settings .link { color: var(--accent-lite); font-weight: 600; }
+.settings .seg { background: #fff; border: 2px solid var(--ink); }
+.settings .seg button { color: var(--text); }
+.settings .seg button.on { background: var(--sun); color: var(--ink); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--ink); }
+.settings .switch span { background: #cfd5df; border: 2px solid var(--ink); }
+.settings .switch span::after { top: 1px; left: 1px; border: 1.5px solid var(--ink); width: 14px; height: 14px; }
+.settings .switch input:checked + span { background: var(--accent); }
+.settings .bar { background: var(--panel-2); border: 1.5px solid var(--ink); height: 9px; }
+.settings .pro { background: var(--sun); border: 1.5px solid var(--ink); color: var(--ink); }
+.settings nav button.on .pro { background: #fff; }
+.settings .hotkey.recording { border-color: var(--accent); color: var(--accent-lite); box-shadow: 3px 3px 0 var(--accent); }
+.settings details summary { color: var(--text); }
+.settings input[type="color"] { border: 2px solid var(--ink); border-radius: 8px; background: #fff; }
+.settings .wave { color: var(--coral); }

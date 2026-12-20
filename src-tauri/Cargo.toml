@@ -34,6 +34,7 @@ whisper-rs = { version = "0.14", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"
+core-foundation = "0.10"
 
 [features]
 default = ["local-stt"]
