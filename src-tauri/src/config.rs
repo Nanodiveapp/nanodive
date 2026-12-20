@@ -114,6 +114,10 @@ impl Default for Hotkeys {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiCfg {
+    /// How many requests have been completed, to time the one hint about the phone.
+    pub tasks_done: u32,
+    /// The hint about controlling the computer from a phone has been shown.
+    pub phone_tip_seen: bool,
     /// Diameter of the round button, in points.
     pub orb_size: f64,
     /// Accent colour of the bar and button, as #rrggbb.
@@ -133,6 +137,8 @@ pub struct UiCfg {
 impl Default for UiCfg {
     fn default() -> Self {
         Self {
+            tasks_done: 0,
+            phone_tip_seen: false,
             orb_size: 54.0,
             accent: "#38bdf8".into(),
             hide_bubble: false,

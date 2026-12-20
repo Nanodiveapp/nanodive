@@ -276,6 +276,14 @@ fn memory_open(state: State<AppState>) -> Result<(), String> {
     std::process::Command::new(program).arg(&dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// The hint about the phone was shown; it is never shown again.
+#[tauri::command]
+fn tip_seen(state: State<AppState>) {
+    let mut cfg = state.cfg.lock().unwrap();
+    cfg.ui.phone_tip_seen = true;
+    let _ = cfg.save(&state.cfg_path);
+}
+
 /// Answers the countdown before a risky action (go now, or cancel) and the
 /// pause after the user touched the mouse (continue, or stop).
 #[tauri::command]
@@ -995,6 +1003,7 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            tip_seen,
             memory_get,
             memory_set,
             memory_open,

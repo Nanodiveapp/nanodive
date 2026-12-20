@@ -353,7 +353,17 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
             if state.cfg.lock().unwrap().ui.speak {
                 crate::speak(&state, &message);
             }
-            emit(&app, json!({"kind": "done", "message": message, "seconds": seconds}))
+            // Once, after a few successful requests, mention that the phone can do this too.
+            let tip = {
+                let mut cfg = state.cfg.lock().unwrap();
+                cfg.ui.tasks_done = cfg.ui.tasks_done.saturating_add(1);
+                let due = cfg.ui.tasks_done == 5 && !cfg.ui.phone_tip_seen && cfg.remote.account_token.is_empty() && source != "remote";
+                if cfg.ui.tasks_done <= 5 {
+                    let _ = cfg.save(&state.cfg_path);
+                }
+                due
+            };
+            emit(&app, json!({"kind": "done", "message": message, "seconds": seconds, "tip": if tip { "phone" } else { "" }}))
         }
         Err(message) => emit(&app, json!({"kind": "error", "message": message})),
     }

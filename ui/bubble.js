@@ -113,6 +113,13 @@ function endAsk(restore = true) {
 
 function answer(go) {
   if (!asking) return;
+  if (asking === "tip") {
+    // A suggestion, not a question for the task: open the phone setup, or drop it.
+    endAsk();
+    clearAll();
+    if (go) invoke("open_settings").then(() => setTimeout(() => emit("show-tab", "remote"), 400));
+    return;
+  }
   endAsk();
   invoke("decide", { go });
 }
@@ -478,6 +485,14 @@ listen("agent", ({ payload: ev }) => {
       caption(ev.message, "done", readTime(ev.message));
       stayAwake();
       runQueued();
+      // Once only, and only when the bar is on screen: it never pops up for this.
+      if (ev.tip === "phone" && !mini && !hiddenMode && !queued) {
+        setTimeout(() => {
+          if (busy || asking) return;
+          invoke("tip_seen");
+          ask("tip", "Tip: you can watch and steer this computer from your phone. Free, and optional.", "No thanks", "Set it up");
+        }, readTime(ev.message) / 2);
+      }
       break;
     case "error":
       endAsk();

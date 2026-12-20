@@ -178,6 +178,8 @@ API keys are stored in the app's config file on your computer, readable only by 
 
 Mobile control is off until you connect under Settings, Mobile control. Click Connect: your browser opens with a short code, you confirm it while signed in, and the computer joins your account with no password typed into the app. Then open the site on your phone, sign in, and pick your computer. Only your own account can reach it, the bar shows a REMOTE badge while it is on, and nothing listens on your network.
 
+The app needs no account, ever. First-run setup mentions mobile control once, with a way to skip it, and the bar suggests it one time after a few requests. That is all the selling the app does.
+
 The app is free and open source, with every feature included. Mobile control runs through our servers, so it has a free daily allowance and a paid plan. That plan is what funds development.
 
 ## FAQ

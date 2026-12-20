@@ -567,15 +567,18 @@ let obSteps = [];
 
 async function buildSetup() {
   const perms = await invoke("permissions");
-  obSteps = [
-    { tab: "models", title: "1. Choose a model", text: "Pick a provider. Local ones are free and private; cloud ones need an API key, and the models load once you paste it. Press Test before moving on.",
+  const steps = [
+    { tab: "models", title: "Choose a model", text: "Pick a provider. Local ones are free and private; cloud ones need an API key, and the models load once you paste it. Press Test before moving on.",
       ok: () => { const p = spec(S.config.provider); return !!p && isReady(p); } },
-    { tab: "voice", title: "2. Set up your voice", text: "Download a Whisper model (Base is a good start), choose your microphone, then record 4 seconds to check it hears you. Or turn voice off.",
+    { tab: "voice", title: "Set up your voice", text: "Download a Whisper model (Base is a good start), choose your microphone, then record 4 seconds to check it hears you. Or turn voice off.",
       ok: async () => S.config.stt.mode !== "local" || (await invoke("whisper_models")).some((m) => m.installed && m.id === S.config.stt.local_model) },
-    ...(perms.needed ? [{ tab: "permissions", title: "3. Grant permissions", text: "macOS needs your OK before Nanodive can see the screen and use the mouse and keyboard. Grant both, then use Test capture.",
+    ...(perms.needed ? [{ tab: "permissions", title: "Grant permissions", text: "macOS needs your OK before Nanodive can see the screen and use the mouse and keyboard. Grant both, then use Test capture.",
       ok: async () => { const p = await invoke("permissions"); return p.screen && p.accessibility; } }] : []),
-    { tab: "shortcuts", title: `${perms.needed ? 4 : 3}. Learn the shortcuts`, text: "These work from any app. Change any that clash with something you already use.", ok: () => true },
+    { tab: "shortcuts", title: "Learn the shortcuts", text: "These work from any app. Change any that clash with something you already use.", ok: () => true },
+    // Offered once, never required: the app works fully without an account.
+    { tab: "remote", title: "Optional: use it from your phone", text: "Watch this computer and tell it what to do from your phone, free for 15 minutes a day. Click Connect to set it up, or just finish: Nanodive needs no account.", ok: () => true },
   ];
+  obSteps = steps.map((step, i) => ({ ...step, title: `${i + 1}. ${step.title}` }));
 }
 
 async function renderSetup() {
@@ -612,6 +615,8 @@ async function finishSetup() {
 $("ob-next").addEventListener("click", () => { if (obStep >= obSteps.length - 1) return finishSetup(); obStep += 1; renderSetup(); });
 $("ob-back").addEventListener("click", () => { obStep = Math.max(0, obStep - 1); renderSetup(); });
 $("ob-skip").addEventListener("click", finishSetup);
+// The bar can ask for a tab to be shown, for example from its hint about the phone.
+listen("show-tab", ({ payload }) => showTab(payload));
 $("redo-setup").addEventListener("click", startSetup);
 
 // ---- updates ----------------------------------------------------------------
