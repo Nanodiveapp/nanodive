@@ -284,7 +284,6 @@ details.hint summary { cursor: pointer; margin-top: 14px; }
 #ob-text { color: var(--muted); font-size: 13px; margin-top: 2px; }
 
 /* ---------- settings, in the paper look of nanodive.app ---------- */
-@font-face { font-family: "Caveat"; src: url("fonts/caveat-700.woff2") format("woff2"); font-weight: 700; }
 body.settings {
   --bg: #fbf7ee; --panel: #ffffff; --panel-2: #f3ecdc; --line: rgba(27, 31, 42, 0.18); --text: #1b1f2a; --muted: #5b6474;
   --accent-lite: #0369a1; --ink: #1b1f2a; --sun: #ffd84d; --coral: #ff7a59; --ok: #12a05c; --bad: #d92d20; --warn: #b45309;
@@ -300,7 +299,7 @@ body.settings {
 .settings nav button.on { background: var(--sun); border-color: var(--ink); box-shadow: 3px 3px 0 var(--ink); font-weight: 700; color: var(--ink); }
 .settings nav button.on svg { color: var(--ink); }
 .settings main h1 { font-size: 26px; letter-spacing: -0.02em; }
-.settings main h2 { font-family: "Caveat", "Bradley Hand", "Segoe Print", cursive; text-transform: none; letter-spacing: 0; font-size: 22px; color: var(--coral); transform: rotate(-1.5deg); display: inline-block; margin: 24px 0 4px; }
+.settings main h2 { text-transform: uppercase; letter-spacing: 0.07em; font-size: 12px; font-weight: 800; color: var(--ink); margin: 26px 0 10px; }
 .settings main p.lead { color: #3a4252; }
 .settings .panel { border: 2px solid var(--ink); border-radius: 16px; box-shadow: 4px 4px 0 var(--ink); }
 .settings .prov { background: #fff; border: 2px solid var(--ink); border-radius: 14px; box-shadow: 3px 3px 0 var(--ink); transition: transform 0.1s, box-shadow 0.1s; }

@@ -499,6 +499,70 @@ fn open_external(url: String) -> Result<(), String> {
     input::open(&url)
 }
 
+// ---- updates ----------------------------------------------------------------
+
+const RELEASES_API: &str = "https://api.github.com/repos/xindex2/nanodive/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/xindex2/nanodive/releases/latest";
+/// The same installer people run by hand: it fetches the latest release,
+/// replaces the app, and with NANODIVE_RELAUNCH=1 opens it again.
+const INSTALL_COMMAND: &str = "curl -fsSL https://nanodive.app/install.sh | NANODIVE_RELAUNCH=1 sh";
+
+/// "v0.2.1" -> [0, 2, 1]. Anything that is not a number counts as zero.
+fn version_parts(v: &str) -> Vec<u64> {
+    v.trim().trim_start_matches('v').split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+fn is_newer(latest: &str, current: &str) -> bool {
+    version_parts(latest) > version_parts(current)
+}
+
+/// Asks GitHub for the latest release and says whether it is newer than this build.
+#[tauri::command]
+async fn check_update(state: State<'_, AppState>) -> Result<Value, String> {
+    let current = env!("CARGO_PKG_VERSION");
+    let response = state
+        .http
+        .get(RELEASES_API)
+        .header("user-agent", "nanodive-updater")
+        .header("accept", "application/vnd.github+json")
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|_| "Could not reach GitHub. Check your connection and try again.".to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err("No release has been published yet.".into());
+    }
+    if !response.status().is_success() {
+        return Err(format!("GitHub answered {}. Try again later.", response.status().as_u16()));
+    }
+    let release: Value = response.json().await.map_err(|_| "GitHub sent an answer that could not be read.".to_string())?;
+    let latest = release["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    if latest.is_empty() {
+        return Err("The latest release has no version number.".into());
+    }
+    Ok(json!({"current": current, "latest": latest, "newer": is_newer(&latest, current), "can_install": cfg!(unix)}))
+}
+
+/// Installs the latest release. On macOS and Linux the installer runs on its
+/// own, quits this copy, replaces it and opens the new one. On Windows the
+/// download page opens instead.
+#[tauri::command]
+fn install_update() -> Result<String, String> {
+    if cfg!(unix) {
+        std::process::Command::new("sh")
+            .args(["-c", &format!("sleep 1; {INSTALL_COMMAND}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Could not start the installer: {e}"))?;
+        Ok("Updating. Nanodive will close and open again in a moment.".into())
+    } else {
+        input::open(RELEASES_PAGE)?;
+        Ok("The download page is open in your browser.".into())
+    }
+}
+
 // ---- windows, tray, shortcut ------------------------------------------------
 
 fn show_settings(app: &AppHandle) {
@@ -628,6 +692,20 @@ fn on_hotkey(app: &AppHandle, pressed: &Shortcut) {
 }
 
 fn main() {
+    // `nanodive --version` and `nanodive --update` work from a terminal without opening the app.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("nanodive {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.iter().any(|a| a == "--update") {
+        if !cfg!(unix) {
+            println!("Download the latest installer from {RELEASES_PAGE}");
+            return;
+        }
+        let status = std::process::Command::new("sh").args(["-c", "curl -fsSL https://nanodive.app/install.sh | sh"]).status();
+        std::process::exit(status.ok().and_then(|s| s.code()).unwrap_or(1));
+    }
     // Two TLS stacks end up in the build; pick one provider for both.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -734,6 +812,8 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            check_update,
+            install_update,
             decide,
             start_listening,
             stop_listening,
@@ -759,4 +839,19 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nanodive");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_by_number() {
+        assert!(is_newer("0.2.0", "0.1.9"));
+        assert!(is_newer("v0.10.0", "0.9.3"), "ten is more than nine");
+        assert!(is_newer("1.0.0", "0.99.99"));
+        assert!(!is_newer("0.1.0", "0.1.0"));
+        assert!(!is_newer("0.1.0", "0.2.0"));
+        assert!(!is_newer("garbage", "0.1.0"));
+    }
 }

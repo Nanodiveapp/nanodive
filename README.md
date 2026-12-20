@@ -82,6 +82,8 @@ curl -fsSL https://nanodive.app/install.sh | sh
 
 Or download the latest build from [Releases](https://github.com/xindex2/nanodive/releases/latest). Then open it and follow the short setup: pick a model, set up voice, grant permissions.
 
+To update later, use Settings, General, Check for updates, or run `nanodive --update` in a terminal.
+
 On macOS, grant **Screen Recording** and **Accessibility** when asked (Settings, Permissions shows what is missing), then reopen the app.
 
 ### Platforms

@@ -499,6 +499,30 @@ $("ob-next").addEventListener("click", () => { if (obStep >= obSteps.length - 1)
 $("ob-back").addEventListener("click", () => { obStep = Math.max(0, obStep - 1); renderSetup(); });
 $("ob-skip").addEventListener("click", finishSetup);
 $("redo-setup").addEventListener("click", startSetup);
+
+// ---- updates ----------------------------------------------------------------
+
+$("update-check").addEventListener("click", async () => {
+  const status = $("update-status");
+  $("update-install").hidden = true;
+  status.textContent = "Checking…";
+  try {
+    const u = await invoke("check_update");
+    if (u.newer) {
+      status.textContent = `Version ${u.latest} is out. You have ${u.current}.`;
+      $("update-install").textContent = u.can_install ? "Update now" : "Open the download page";
+      $("update-install").hidden = false;
+    } else {
+      status.textContent = `You have the latest version (${u.current}).`;
+    }
+  } catch (e) {
+    status.textContent = String(e);
+  }
+});
+$("update-install").addEventListener("click", async () => {
+  $("update-install").disabled = true;
+  try { $("update-status").textContent = await invoke("install_update"); } catch (e) { $("update-status").textContent = String(e); $("update-install").disabled = false; }
+});
 setInterval(() => { if (!$("onboard").hidden && !document.hidden) refreshSetupButton(); }, 2500);
 
 // ---- shortcuts --------------------------------------------------------------
@@ -658,6 +682,7 @@ $("max-steps").addEventListener("change", (e) => {
 // Buttons are made in many places, so icons are added in one: each button gets
 // the icon that matches what it says.
 const BUTTON_ICONS = [
+  [/update now|check for updates/i, '<path d="M20 11a8 8 0 10-2.300 6M20 4v7h-7"/>'],
   [/download|pull/i, '<path d="M12 4v12M6 11l6 6 6-6M5 21h14"/>'],
   [/remove|delete|clear/i, '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>'],
   [/sign in/i, '<path d="M14 4h5v16h-5M3 12h11M10 8l4 4-4 4"/>'],
