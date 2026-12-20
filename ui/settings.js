@@ -161,14 +161,30 @@ function showModelFields() {
   renderModelList();
 }
 
+function rank(model, typed) {
+  const name = model.toLowerCase();
+  if (name.startsWith(typed)) return 0;
+  if (name.includes("/" + typed)) return 1;
+  return 2;
+}
+
 function renderModelList() {
   const box = $("p-model-list");
   const p = spec(S.config.provider);
   const typed = $("p-model").value.trim().toLowerCase();
   const current = saved(p.id).model;
-  // Typing filters; an exact match means a model is chosen, so show everything again.
-  const shown = modelList.filter((m) => !typed || typed === current.toLowerCase() || m.toLowerCase().includes(typed));
-  box.hidden = $("f-model").hidden || !shown.length;
+  // Typing searches the list. Only a full model id counts as "chosen", and
+  // then the whole list shows again so another can be picked.
+  const chosen = modelList.some((m) => m.toLowerCase() === typed);
+  const words = typed.split(/\s+/).filter(Boolean);
+  const shown = !typed || chosen ? modelList : modelList.filter((m) => words.every((w) => m.toLowerCase().includes(w)));
+  // Names that start with what was typed, or have it right after the "/", come first.
+  if (typed && !chosen) shown.sort((a, b) => rank(a, typed) - rank(b, typed) || a.localeCompare(b));
+  box.hidden = $("f-model").hidden || !modelList.length;
+  if (!shown.length) {
+    box.replaceChildren(el("div", "none", `No model matches "${$("p-model").value.trim()}". You can still use it as typed.`));
+    return;
+  }
   box.replaceChildren(
     ...shown.slice(0, 400).map((m) => {
       const row = el("button", m === current ? "on" : "", m);
