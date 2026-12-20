@@ -78,6 +78,8 @@ pub struct AppState {
     pub remote_status: Mutex<Value>,
     /// Registered global shortcuts and what each one does.
     pub hotkeys: Mutex<Vec<(Shortcut, &'static str)>>,
+    /// A question the bar is showing (go ahead or not), waiting for its answer.
+    pub decision: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     /// The system voice reading an answer aloud, if one is speaking.
     pub speech: Mutex<Option<std::process::Child>>,
 }
@@ -228,6 +230,15 @@ fn run_task(app: AppHandle, text: String) -> Result<(), String> {
     }
     tauri::async_runtime::spawn(agent::run(app, text, "local"));
     Ok(())
+}
+
+/// Answers the countdown before a risky action (go now, or cancel) and the
+/// pause after the user touched the mouse (continue, or stop).
+#[tauri::command]
+fn decide(state: State<AppState>, go: bool) {
+    if let Some(answer) = state.decision.lock().unwrap().take() {
+        let _ = answer.send(go);
+    }
 }
 
 #[tauri::command]
@@ -661,6 +672,7 @@ fn main() {
                 remote_status: Mutex::new(json!({"state": "off", "detail": ""})),
                 hotkeys: Mutex::new(Vec::new()),
                 speech: Mutex::new(None),
+                decision: Mutex::new(None),
             });
 
             let handle = app.handle().clone();
@@ -721,6 +733,7 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            decide,
             start_listening,
             stop_listening,
             whisper_models,

@@ -67,6 +67,8 @@ listen("agent", ({ payload: ev }) => {
   if (ev.kind === "start") say("Starting…");
   else if (ev.kind === "status") say(ev.state === "looking" ? "Looking…" : "Thinking…");
   else if (ev.kind === "step") say(ev.label);
+  else if (ev.kind === "paused") say("Paused: you are using the mouse. Click the round button to continue.", false, 0, "ask");
+  else if (ev.kind === "confirm") say(`${ev.thought || ev.label} — in ${ev.seconds} seconds`, false, ev.seconds * 1000, "ask");
   else if (ev.kind === "note") say(ev.message, false, 6000, "error");
   else if (ev.kind === "done") say(ev.message, false, Math.min(14000, 5000 + ev.message.length * 60), "done");
   else if (ev.kind === "error") say(ev.message, false, 10000, "error");

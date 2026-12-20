@@ -76,8 +76,45 @@ function caption(text, kind, ms) {
 /// state: "thinking", "acting", "done", "error" or "" for idle.
 function setState(state, ms) {
   clearTimeout(stateTimer);
-  for (const name of ["thinking", "acting", "done", "error"]) shell.classList.toggle("state-" + name, name === state);
+  for (const name of ["thinking", "acting", "done", "error", "paused"]) shell.classList.toggle("state-" + name, name === state);
   if (ms) stateTimer = setTimeout(() => setState(""), ms);
+}
+
+// ---- questions: the countdown before a risky action, and the pause ----------
+
+const RISK = { send: "Sending", delete: "Deleting", pay: "Paying", password: "Entering a password" };
+let asking = null, askTimer = null, foldAfterAsk = false, hideAfterAsk = false;
+
+/// Shows a question with two buttons on the status line. The bar comes on
+/// screen for it even when folded or hidden, because it needs a click.
+function ask(kind, text, no, yes) {
+  endAsk(false);
+  asking = kind;
+  if (kind === "confirm" || hiddenMode) {
+    hideAfterAsk = hiddenMode;
+    foldAfterAsk = mini;
+    reveal();
+  }
+  $("act-no").textContent = no;
+  $("act-yes").textContent = yes;
+  $("caption-actions").hidden = false;
+  caption(text, "ask");
+}
+
+function endAsk(restore = true) {
+  clearInterval(askTimer);
+  if (!asking) return;
+  asking = null;
+  $("caption-actions").hidden = true;
+  if (restore && foldAfterAsk) setMini(true);
+  if (restore && hideAfterAsk) invoke("hide_bubble");
+  foldAfterAsk = hideAfterAsk = false;
+}
+
+function answer(go) {
+  if (!asking) return;
+  endAsk();
+  invoke("decide", { go });
 }
 
 const readTime = (text) => Math.min(20000, 7000 + text.length * 60);
@@ -211,11 +248,26 @@ listen("agent", ({ payload: ev }) => {
       caption("Starting", "working");
       break;
     }
+    case "confirm": {
+      let left = ev.seconds;
+      const what = ev.thought || ev.label;
+      const line = () => `${RISK[ev.risk] || "Acting"} in ${left}s: ${what}`;
+      setState("paused");
+      ask("confirm", line(), "Cancel", "Now");
+      askTimer = setInterval(() => { left -= 1; if (left > 0 && asking) $("caption-text").textContent = line(); else clearInterval(askTimer); }, 1000);
+      break;
+    }
+    case "paused":
+      setState("paused");
+      ask("paused", mini ? "" : "Paused: you are using the mouse.", "Stop", "Continue");
+      break;
     case "status":
+      endAsk();
       setState("thinking");
       caption(ev.state === "looking" ? "Looking at the screen" : "Thinking", "working");
       break;
     case "step":
+      endAsk();
       setState("acting");
       addStep(ev);
       caption(ev.label, "working");
@@ -225,12 +277,14 @@ listen("agent", ({ payload: ev }) => {
       caption(ev.message, "error");
       break;
     case "done":
+      endAsk();
       setBusy(false);
       setState("done", 3000);
       add(el("div", "card done", ev.message));
       caption(ev.message, "done", readTime(ev.message));
       break;
     case "error":
+      endAsk();
       setBusy(false);
       add(el("div", "card error", ev.message));
       showError(ev.message);
@@ -254,7 +308,7 @@ listen("mic-level", ({ payload: level }) => waves.forEach((w) => (level < 0 ? w.
 // ---- controls ---------------------------------------------------------------
 
 q.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") { e.preventDefault(); listening ? toggleMic() : submit(); }
+  if (e.key === "Enter") { e.preventDefault(); asking ? answer(true) : listening ? toggleMic() : submit(); }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -263,6 +317,8 @@ document.addEventListener("keydown", (e) => {
   else if (!cap.hidden || !feed.hidden) clearAll();
   else setMini(true);
 });
+$("act-no").addEventListener("click", () => answer(false));
+$("act-yes").addEventListener("click", () => answer(true));
 $("caption-more").addEventListener("click", () => { expanded = feed.hidden; render(); });
 $("caption-close").addEventListener("click", () => { if (!busy) clearAll(); else { expanded = false; render(); } });
 $("mic").addEventListener("click", toggleMic);
@@ -281,7 +337,8 @@ $("mini-open").addEventListener("click", () => setMini(false));
     if (Math.hypot(e.screenX - down.x, e.screenY - down.y) > 4) { dragged = true; down = null; appWindow.startDragging(); }
   });
   orb.addEventListener("pointerup", () => { down = null; });
-  orb.addEventListener("click", () => { if (dragged) return; busy ? invoke("stop_task") : toggleMic(); });
+  // While paused, a click on the round button means "continue".
+  orb.addEventListener("click", () => { if (dragged) return; asking === "paused" ? answer(true) : busy ? invoke("stop_task") : toggleMic(); });
   orb.addEventListener("contextmenu", (e) => { e.preventDefault(); setMini(false); });
 }
 

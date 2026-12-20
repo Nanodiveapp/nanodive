@@ -22,6 +22,8 @@ pub struct Action {
     pub dy: f64,
     pub app: String,
     pub say: String,
+    /// Set by the model when the action sends, deletes, pays or enters a secret.
+    pub risk: String,
 }
 
 impl Action {
@@ -90,10 +92,82 @@ Actions:
 
 One action per reply. Prefer "open" and keyboard shortcuts to hunting for icons. Click the centre of a control, not its edge. Each past action says whether the screen changed afterwards: if it did not, the action missed, so do something different instead of repeating it. Look at the screenshot before deciding, and answer with "done" as soon as the task is complete or the answer is visible; do not keep exploring.
 Never type passwords or payment details, and never confirm a purchase, a payment, sending a message, or deleting something unless the task explicitly says to; use "ask" instead.
+When the task does say to, add "risk" to that action: "send" (sends or posts something, submits a form), "delete" (removes something), "pay" (spends money) or "password" (types a secret). The user gets a few seconds to cancel it.
 Operating system: {os}."#,
         os = std::env::consts::OS
     )
 }
+
+/// What kind of harm an action could do, if any: "send", "delete", "pay" or
+/// "password". The model's own flag counts, and so do the words it used and
+/// the keys it wants to press, so a model that forgets the flag is still caught.
+pub fn risk_of(a: &Action) -> Option<&'static str> {
+    const KINDS: [&str; 4] = ["send", "delete", "pay", "password"];
+    if let Some(kind) = KINDS.iter().find(|k| a.risk.eq_ignore_ascii_case(k)) {
+        return Some(kind);
+    }
+    if !matches!(a.action.as_str(), "click" | "double_click" | "key" | "type") {
+        return None;
+    }
+    if a.action == "key" {
+        let keys: Vec<String> = a.keys.to_lowercase().split('+').map(|k| k.trim().to_string()).collect();
+        let has = |names: &[&str]| keys.iter().any(|k| names.contains(&k.as_str()));
+        let modified = has(&["cmd", "command", "meta", "super", "win", "ctrl", "control"]);
+        if modified && has(&["enter", "return"]) {
+            return Some("send");
+        }
+        if (modified || has(&["shift"])) && has(&["backspace", "delete", "del"]) {
+            return Some("delete");
+        }
+    }
+    let said = format!("{} {}", a.thought, if a.action == "type" { "" } else { a.text.as_str() }).to_lowercase();
+    let words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let any = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    if any(&["password", "passcode", "passphrase"]) {
+        Some("password")
+    } else if any(&["pay", "buy", "purchase", "checkout", "order"]) {
+        Some("pay")
+    } else if any(&["delete", "remove", "trash", "erase", "discard"]) {
+        Some("delete")
+    } else if any(&["send", "submit", "post", "publish", "reply"]) {
+        Some("send")
+    } else {
+        None
+    }
+}
+
+/// Waits for the user's answer to a question the bar is showing. None means
+/// the time ran out; stopping the task counts as "no".
+async fn decision(state: &AppState, limit: Option<Duration>) -> Option<bool> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    *state.decision.lock().unwrap() = Some(tx);
+    let timer = async {
+        match limit {
+            Some(d) => tokio::time::sleep(d).await,
+            None => std::future::pending().await,
+        }
+    };
+    let answer = tokio::select! {
+        a = rx => Some(a.unwrap_or(false)),
+        _ = state.stop_signal.notified() => Some(false),
+        _ = timer => None,
+    };
+    state.decision.lock().unwrap().take();
+    answer
+}
+
+/// True while the user is moving the mouse themselves.
+async fn user_is_moving(app: &AppHandle) -> bool {
+    let first = on_main(app, input::pointer).await.ok().flatten();
+    tokio::time::sleep(Duration::from_millis(130)).await;
+    let second = on_main(app, input::pointer).await.ok().flatten();
+    match (first, second) {
+        (Some(a), Some(b)) => (a.0 - b.0).abs() + (a.1 - b.1).abs() > 6,
+        _ => false,
+    }
+}
+
+const CONFIRM_SECONDS: u64 = 5;
 
 pub fn emit(app: &AppHandle, payload: Value) {
     let _ = app.emit("agent", &payload);
@@ -267,6 +341,25 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         if cfg.dry_run {
             return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
         }
+        // The user has taken the mouse: hold everything until they say go.
+        if cfg.pause_on_input && user_is_moving(app).await {
+            emit(app, json!({"kind": "paused"}));
+            if decision(&state, None).await != Some(true) {
+                return Ok("Stopped.".into());
+            }
+            // The screen may be different now, so look again instead of acting on an old picture.
+            history.push(format!("{n}. (the user paused before \"{}\" and has now continued; look at the screen again)", action.label()));
+            continue;
+        }
+        // A few seconds to cancel anything that cannot be taken back.
+        if cfg.confirm_risky {
+            if let Some(risk) = risk_of(&action) {
+                emit(app, json!({"kind": "confirm", "risk": risk, "label": action.label(), "thought": action.thought, "seconds": CONFIRM_SECONDS}));
+                if decision(&state, Some(Duration::from_secs(CONFIRM_SECONDS))).await == Some(false) {
+                    return Ok(format!("Cancelled before \"{}\". Nothing was done for that step.", action.label()));
+                }
+            }
+        }
         let outcome = match execute(app, &action, Some(shot.map)).await {
             Ok(()) => "ok".to_string(),
             Err(e) => {
@@ -294,6 +387,24 @@ mod tests {
         assert_eq!((a.action.as_str(), a.x, a.y), ("click", Some(10.0), Some(20.5)));
         let b = parse_action("Sure!\n```json\n{\"action\":\"key\",\"keys\":\"cmd+t\"}\n```").unwrap();
         assert_eq!(b.keys, "cmd+t");
+    }
+
+    #[test]
+    fn risky_actions_are_recognised() {
+        let act = |action: &str, thought: &str, keys: &str, risk: &str| Action { action: action.into(), thought: thought.into(), keys: keys.into(), risk: risk.into(), ..Default::default() };
+        assert_eq!(risk_of(&act("click", "Click the Send button.", "", "")), Some("send"));
+        assert_eq!(risk_of(&act("click", "Open the menu.", "", "delete")), Some("delete"));
+        assert_eq!(risk_of(&act("key", "", "cmd+enter", "")), Some("send"));
+        assert_eq!(risk_of(&act("key", "", "cmd+backspace", "")), Some("delete"));
+        assert_eq!(risk_of(&act("click", "Place the order now.", "", "")), Some("pay"));
+        assert_eq!(risk_of(&act("type", "Type the password.", "", "")), Some("password"));
+        assert_eq!(risk_of(&act("click", "Open the search field.", "", "")), None);
+        assert_eq!(risk_of(&act("key", "", "enter", "")), None);
+        assert_eq!(risk_of(&act("scroll", "Scroll to the Send button.", "", "")), None);
+        assert_eq!(risk_of(&act("click", "The sender column is here.", "", "")), None, "whole words only");
+        // What is being typed is content, not intent.
+        let typing = Action { action: "type".into(), text: "please delete this".into(), thought: "Fill in the note.".into(), ..Default::default() };
+        assert_eq!(risk_of(&typing), None);
     }
 
     #[test]

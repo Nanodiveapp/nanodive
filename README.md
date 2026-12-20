@@ -7,7 +7,8 @@
 **The tiny open-source alternative to OpenAI Skydive.**
 
 Tell your computer what to do, by voice or by typing, and watch it do it.<br>
-A 6 MB desktop AI agent that works with any model: Ollama and other local LLMs, OpenAI, Claude, Gemini and more.
+A 6 MB desktop AI agent (computer-use agent) that works with any model: Ollama and other local LLMs, OpenAI, Claude, Gemini and more.<br>
+A lighter take on the idea behind Skydive and Freefall.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-38bdf8.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust-2563eb.svg)](https://tauri.app)
@@ -41,12 +42,28 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **Instant commands** | "scroll down", "new tab", "press cmd+k", "type hello", "open Safari" run at once, without calling a model. |
 | **A pointer you can see** | A marker shows where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
 | **Your shortcuts** | Show, talk and stop each have a global shortcut you can change. Hide the bar completely and work with shortcuts only. |
+| **Asks before risky actions** | A 5-second countdown with Cancel and Now before anything that sends, deletes, pays or enters a password. Checked in code, not left to the model. |
+| **You stay in charge** | Move the mouse while Nanodive is about to act and it pauses until you say continue. A global shortcut stops everything. |
 | **Dry run** | See the next action without anything being clicked. |
 | **Mobile control** | Watch your computer from your phone and send it tasks by typing or talking, through [nanodive.app](https://nanodive.app). |
+
+### It stays out of your way
+
+Fold the bar down to one round button. A small pill shows what Nanodive is doing, then the answer, and nothing else covers your screen.
+
+<img src="docs/orb.png" width="820" alt="Nanodive folded to a round button, with a small pill at the bottom of the screen showing the answer">
+
+### It asks before it does something you cannot undo
+
+<img src="docs/confirm.png" width="820" alt="The Nanodive bar counting down before a delete action, with Cancel and Now buttons">
+
+### Set up in a minute
 
 <div align="center">
 <img src="docs/settings.png" width="49%" alt="Settings: choosing a model provider">
 <img src="docs/voice.png" width="49%" alt="Settings: local Whisper models for voice">
+<img src="docs/appearance.png" width="49%" alt="Settings: appearance, quiet bar and spoken replies">
+<img src="docs/general.png" width="49%" alt="Settings: safety options, dry run and step limit">
 </div>
 
 ## Install
@@ -88,7 +105,7 @@ When you run from a terminal with `npm run dev`, macOS attaches the Screen Recor
 3. **Act.** The model replies with one action as JSON: click, drag, hover, type, key, scroll, open, done.
 4. **Repeat** until the model says it is done, you press stop, or the step limit is reached.
 
-The model is told never to enter passwords or payment details, and to ask before buying, sending or deleting. That is an instruction to the model, not a guarantee: watch what it does, and use Dry run when trying a new model.
+The model is told never to enter passwords or payment details, and to ask before buying, sending or deleting. On top of that, Nanodive itself checks each action and counts down before a risky one so you can cancel. Neither is a guarantee: watch what it does, and use Dry run when trying a new model.
 
 Default shortcuts: <kbd>⌥</kbd><kbd>Space</kbd> show or hide, <kbd>⌥</kbd><kbd>⇧</kbd><kbd>Space</kbd> talk, <kbd>⌥</kbd><kbd>Esc</kbd> stop on macOS; <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Space</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>V</kbd>, <kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Esc</kbd> on Windows and Linux.
 
@@ -136,9 +153,24 @@ Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Go
 
 If Nanodive is useful to you, a star helps other people find it.
 
-## Related projects
+## Nanodive compared
 
-Other open-source projects in this space, worth a look: [freefall](https://github.com/search?q=freefall&type=repositories), [opensky](https://github.com/search?q=opensky&type=repositories), [open-skydive](https://github.com/search?q=open-skydive&type=repositories), [DeskDive](https://github.com/search?q=DeskDive&type=repositories).
+How Nanodive differs from OpenAI Skydive and from [Freefall](https://github.com/walidboulanouar/freefall), the largest open-source alternative. The Skydive and Freefall columns come from their public pages in December 2026; check them for the current state.
+
+| | Nanodive | OpenAI Skydive | Freefall |
+|---|---|---|---|
+| Open source | Yes, MIT | No | Yes, MIT |
+| Models | Any: local or cloud, or your ChatGPT or Claude plan | OpenAI only | Any: local or cloud |
+| Built with | Rust and Tauri, one 6 MB app | Part of the ChatGPT app | Swift app with a Python brain |
+| Intel Macs | Yes | | No, Apple silicon only |
+| Windows and Linux | Compile, untested | No | Preview |
+| Control from your phone | Yes, through nanodive.app | | No |
+| Acts without moving your pointer | No | | Yes, Background mode |
+| Price | Free. Mobile control has a paid plan | Needs a paid ChatGPT plan | Free |
+
+Freefall does more today: background actions through the accessibility tree, a guide mode and an MCP server. Nanodive's aim is the small, readable version that runs anywhere.
+
+Other open-source projects in this space: [opensky](https://github.com/search?q=opensky&type=repositories), [open-skydive](https://github.com/search?q=open-skydive&type=repositories), [DeskDive](https://github.com/search?q=DeskDive&type=repositories).
 
 ## License
 

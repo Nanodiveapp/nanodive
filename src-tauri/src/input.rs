@@ -62,6 +62,11 @@ fn named_key(name: &str) -> Option<Key> {
     })
 }
 
+/// Where the pointer is now, in the units the system moves it by.
+pub fn pointer() -> Option<(i32, i32)> {
+    Enigo::new(&Settings::default()).ok()?.location().ok()
+}
+
 /// "cmd+shift+t" -> keys in press order. The last one is the key; the rest are held.
 pub fn parse_combo(combo: &str) -> Result<Vec<Key>, String> {
     let lower = combo.trim().to_lowercase();

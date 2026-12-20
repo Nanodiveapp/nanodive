@@ -629,9 +629,13 @@ async function renderPermissions() {
 
 function renderGeneral() {
   $("dry-run").checked = S.config.dry_run;
+  $("confirm-risky").checked = S.config.confirm_risky;
+  $("pause-input").checked = S.config.pause_on_input;
   $("show-capture").checked = S.config.show_in_capture;
   $("max-steps").value = S.config.max_steps;
 }
+$("confirm-risky").addEventListener("change", (e) => { S.config.confirm_risky = e.target.checked; save(); });
+$("pause-input").addEventListener("change", (e) => { S.config.pause_on_input = e.target.checked; save(); });
 $("dry-run").addEventListener("change", (e) => { S.config.dry_run = e.target.checked; save(); });
 $("show-capture").addEventListener("change", (e) => { S.config.show_in_capture = e.target.checked; save(); });
 $("max-steps").addEventListener("change", (e) => {

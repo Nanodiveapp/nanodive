@@ -151,6 +151,11 @@ pub struct Config {
     pub max_steps: u32,
     /// Show what would happen without clicking or typing.
     pub dry_run: bool,
+    /// Count down, with a way to cancel, before an action that sends,
+    /// deletes, pays or enters a secret.
+    pub confirm_risky: bool,
+    /// Hold the task while the user is moving the mouse.
+    pub pause_on_input: bool,
     /// Let screenshots and recordings include the bar (for demos). Off by
     /// default so the model and remote viewers see the screen without it.
     pub show_in_capture: bool,
@@ -170,6 +175,8 @@ impl Default for Config {
             remote: RemoteCfg::default(),
             max_steps: 15,
             dry_run: false,
+            confirm_risky: true,
+            pause_on_input: true,
             show_in_capture: false,
             hotkeys: Hotkeys::default(),
             bubble: BubbleCfg::default(),
