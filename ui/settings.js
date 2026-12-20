@@ -53,6 +53,7 @@ function showTab(name) {
   document.querySelectorAll("main section").forEach((sec) => (sec.hidden = sec.id !== "tab-" + name));
   if (name === "permissions") renderPermissions();
   if (name === "remote") renderRemote();
+  if (name === "memory") renderMemory();
   if (name === "shortcuts") renderHotkeys();
   if (name === "voice") renderVoice();
   if (name === "look") renderLook();
@@ -263,6 +264,63 @@ $("p-pull-go").addEventListener("click", async () => {
 
 // ---- voice ------------------------------------------------------------------
 
+const LISTEN_HELP = {
+  click: "Click the mic or press the Talk shortcut, then speak. It sends when you stop.",
+  always: "The microphone stays open. Everything you say is taken as a request, one after another, even while Nanodive is working. Say \"stop\" to stop a task.",
+  wake: "The microphone stays open, but Nanodive only acts when you start with one of your phrases. Use any words, in any language. Everything is recognised on this computer and the rest is thrown away.",
+};
+function renderListen() {
+  const stt = S.config.stt;
+  // A wake phrase means an always-open microphone, so it is only offered when nothing leaves this computer.
+  const local = stt.mode === "local";
+  const mode = stt.listen === "wake" && !local ? "click" : stt.listen;
+  document.querySelectorAll("#stt-listen button").forEach((b) => { b.classList.toggle("on", b.dataset.v === mode); b.disabled = b.dataset.v === "wake" && !local; });
+  $("stt-listen-sub").textContent = LISTEN_HELP[mode] + (local ? "" : " A wake phrase needs voice set to \"On this computer\".");
+  $("f-wake").hidden = $("f-follow").hidden = mode !== "wake";
+  $("stt-phrases").value = stt.wake_phrases;
+  $("stt-follow").value = stt.follow_seconds;
+  $("stt-follow-label").textContent = stt.follow_seconds ? `For ${stt.follow_seconds} seconds after a request, the next one needs no phrase. Your model decides whether it was meant for it.` : "Off. Every request must start with a phrase.";
+  $("stt-pause").value = stt.pause_ms;
+  $("stt-pause-label").textContent = `${(stt.pause_ms / 1000).toFixed(2)} seconds of silence. Shorter is faster; longer suits slow or thoughtful speech.`;
+}
+document.querySelectorAll("#stt-listen button").forEach((b) => b.addEventListener("click", () => { S.config.stt.listen = b.dataset.v; save(); renderListen(); }));
+$("stt-phrases").addEventListener("input", (e) => { S.config.stt.wake_phrases = e.target.value; save(); });
+$("stt-follow").addEventListener("input", (e) => { S.config.stt.follow_seconds = Number(e.target.value); save(); renderListen(); });
+$("stt-pause").addEventListener("input", (e) => { S.config.stt.pause_ms = Number(e.target.value); save(); renderListen(); });
+
+// ---- memory -------------------------------------------------------------------
+
+let memoryTimers = {};
+async function renderMemory() {
+  $("mem-on").checked = S.config.memory;
+  $("mem-learn").checked = S.config.memory_learn;
+  const data = await invoke("memory_get");
+  $("mem-folder").textContent = data.folder;
+  $("mem-notes").replaceChildren(...data.notes.map((note) => {
+    const box = el("div");
+    const area = el("textarea", "note");
+    area.value = note.text;
+    area.spellcheck = false;
+    area.rows = note.id === "history" ? 8 : 9;
+    area.setAttribute("aria-label", note.title);
+    const state = el("span", "hint", "");
+    area.addEventListener("input", () => {
+      state.textContent = "Saving…";
+      clearTimeout(memoryTimers[note.id]);
+      memoryTimers[note.id] = setTimeout(async () => {
+        try { await invoke("memory_set", { id: note.id, text: area.value }); state.textContent = "Saved"; } catch (e) { state.textContent = String(e); }
+      }, 500);
+    });
+    const head = el("div", "note-head");
+    head.append(el("h2", null, `${note.title} · ${note.id}.md`), state);
+    box.append(head, el("p", "hint", note.hint), area);
+    return box;
+  }));
+}
+$("mem-on").addEventListener("change", (e) => { S.config.memory = e.target.checked; save(); });
+$("mem-learn").addEventListener("change", (e) => { S.config.memory_learn = e.target.checked; save(); });
+$("mem-open").addEventListener("click", () => invoke("memory_open").catch((e) => toast(String(e))));
+
 async function renderVoice() {
   const stt = S.config.stt;
   if (!S.local_stt && stt.mode === "local") stt.mode = "api";
@@ -274,10 +332,7 @@ async function renderVoice() {
   $("stt-api").hidden = stt.mode !== "api";
   $("stt-common").hidden = stt.mode === "off";
   $("stt-lang").value = stt.language === "auto" ? "" : stt.language;
-  $("stt-hands").checked = stt.hands_free;
-  $("stt-wake").checked = stt.wake && stt.mode === "local";
-  $("stt-wake").disabled = stt.mode !== "local";
-  if (stt.mode !== "local") $("stt-wake-sub").textContent = "Needs voice set to \"On this computer\", so that what the microphone hears never leaves your machine.";
+  renderListen();
   $("stt-model").value = stt.api_model;
   $("stt-prov").replaceChildren(
     ...S.providers.filter((p) => p.kind === "openai").map((p) => Object.assign(el("option", null, p.name), { value: p.id, selected: p.id === stt.api_provider }))
@@ -335,8 +390,6 @@ async function renderWhisper() {
 document.querySelectorAll("#stt-mode button").forEach((b) =>
   b.addEventListener("click", () => { S.config.stt.mode = b.dataset.v; save(); renderVoice(); })
 );
-$("stt-wake").addEventListener("change", (e) => { S.config.stt.wake = e.target.checked; save(); });
-$("stt-hands").addEventListener("change", (e) => { S.config.stt.hands_free = e.target.checked; save(); });
 $("stt-lang").addEventListener("input", (e) => { S.config.stt.language = e.target.value.trim().toLowerCase() || "auto"; save(); });
 $("stt-model").addEventListener("input", (e) => { S.config.stt.api_model = e.target.value.trim(); save(); });
 $("stt-prov").addEventListener("change", (e) => { S.config.stt.api_provider = e.target.value; save(); });
@@ -758,6 +811,7 @@ const BUTTON_ICONS = [
   [/^test/i, '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'],
   [/run setup|start/i, '<path d="M6 4l14 8-14 8z"/>'],
   [/get a key/i, '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>'],
+  [/open the folder/i, '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'],
   [/system settings|open/i, '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>'],
   [/next|continue|done|finish/i, '<path d="M5 12h14M13 6l6 6-6 6"/>'],
   [/back/i, '<path d="M19 12H5M11 6l-6 6 6 6"/>'],

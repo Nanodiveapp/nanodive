@@ -11,6 +11,7 @@
   <button data-tab="models" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span>Model</span></button>
   <button data-tab="voice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Voice</span></button>
   <button data-tab="remote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Mobile control</span><span class="pro">PRO</span></button>
+  <button data-tab="memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3z"/><path d="M5 17a3 3 0 013-3h11M9 8h6M9 11h4"/></svg><span>Memory</span></button>
   <button data-tab="look"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.2"/><circle cx="12" cy="7.500" r="1.2"/><circle cx="16" cy="10" r="1.2"/><path d="M12 21c-1.500 0-2-1-2-2s1-1.500 1-2.500-1-1.500-1-2.500 1-2 2-2h3"/></svg><span>Appearance</span></button>
   <button data-tab="shortcuts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg><span>Shortcuts</span></button>
   <button data-tab="permissions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 7.9-8 9-4.8-1.100-8-4.500-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg><span>Permissions</span></button>
@@ -51,7 +52,7 @@
 
   <section id="tab-voice" hidden>
     <h1>Voice</h1>
-    <p class="lead">Click the microphone in the bar and speak. Nanodive hears when you stop talking and runs what you said.</p>
+    <p class="lead">Speak in any language. Nanodive hears when you stop talking and runs what you said.</p>
     <div class="seg" id="stt-mode">
       <button data-v="local">On this computer</button><button data-v="api">Provider API</button><button data-v="off">Off</button>
     </div>
@@ -68,10 +69,11 @@
       <p class="hint">Uses the provider's key and base URL from the Model tab. Your recording is sent to that provider.</p>
     </div>
     <div class="panel" id="stt-common">
-      <div class="rowline"><div class="grow"><div class="title">Keep listening (hands-free)</div><div class="sub">Nanodive always sends your request when you stop talking. With this on, the microphone then opens again by itself, so you can say the next thing straight away, even while it is still working. Say "stop" to stop a task. Click the mic to end.</div></div>
-        <label class="switch"><input type="checkbox" id="stt-hands"><span></span></label></div>
-      <div class="rowline"><div class="grow"><div class="title">Wake word: "Hey Nanodive"</div><div class="sub" id="stt-wake-sub">No clicking at all. Nanodive listens all the time and acts when you say its name, then takes follow-ups for a little while without it. Everything it hears is recognised on this computer, and anything not meant for it is thrown away.</div></div>
-        <label class="switch"><input type="checkbox" id="stt-wake"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Microphone</div><div class="sub" id="stt-listen-sub"></div></div>
+        <div class="seg" id="stt-listen"><button data-v="click">Click to talk</button><button data-v="always">Keep listening</button><button data-v="wake">Wake phrase</button></div></div>
+      <div class="field" id="f-wake"><label for="stt-phrases">Wake phrases</label><input id="stt-phrases" type="text" spellcheck="false" placeholder="hey nanodive, nanodive"></div>
+      <div class="rowline" id="f-follow"><div class="grow"><div class="title">Follow-ups without the phrase</div><div class="sub" id="stt-follow-label"></div></div><input type="range" id="stt-follow" min="0" max="120" step="5"></div>
+      <div class="rowline"><div class="grow"><div class="title">Pause that ends a request</div><div class="sub" id="stt-pause-label"></div></div><input type="range" id="stt-pause" min="500" max="2500" step="50"></div>
       <div class="field"><label for="stt-lang">Language</label><input id="stt-lang" type="text" spellcheck="false" placeholder="auto, or a code such as en, ar, fr, es"></div>
       <div class="field"><label for="stt-mic">Microphone</label><select id="stt-mic"></select></div>
       <div class="field"><label>Try it</label><div class="with-btn"><button class="btn" id="mic-test">Record 4 seconds</button><span id="mic-wave"></span><span class="hint" id="mic-out" style="align-self:center"></span></div></div>
@@ -153,6 +155,19 @@
     <p class="lead" id="perm-lead">macOS asks before an app may see the screen or control the mouse and keyboard. Grant these to Nanodive, then reopen it.</p>
     <div class="panel" id="perm-list"></div>
     <div class="msg" id="perm-msg"></div>
+  </section>
+
+  <section id="tab-memory" hidden>
+    <h1>Memory</h1>
+    <p class="lead">Notes Nanodive reads before every request, so it knows who you are, how you like things done, and where you left off. They are plain files you can edit here or in any editor.</p>
+    <div class="panel">
+      <div class="rowline"><div class="grow"><div class="title">Use memory</div><div class="sub">Sends these notes to your model with each request. With a cloud model, do not write anything here you would not share with that provider.</div></div>
+        <label class="switch"><input type="checkbox" id="mem-on"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Let Nanodive add to its memory</div><div class="sub">When you tell it something worth keeping ("I always fly from Casablanca"), it writes a line in the memory note.</div></div>
+        <label class="switch"><input type="checkbox" id="mem-learn"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Files</div><div class="sub" id="mem-folder"></div></div><button class="btn" id="mem-open">Open the folder</button></div>
+    </div>
+    <div id="mem-notes"></div>
   </section>
 
   <section id="tab-general" hidden>

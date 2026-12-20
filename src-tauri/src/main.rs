@@ -7,6 +7,7 @@ mod ax;
 mod cli;
 mod config;
 mod input;
+mod memory;
 mod models;
 mod providers;
 mod quick;
@@ -232,7 +233,7 @@ async fn cli_status(state: State<'_, AppState>, provider: String) -> Result<Stri
 }
 
 #[tauri::command]
-fn run_task(app: AppHandle, text: String) -> Result<(), String> {
+fn run_task(app: AppHandle, text: String, ambient: Option<bool>) -> Result<(), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Err("Say or type what you want done.".into());
@@ -240,8 +241,39 @@ fn run_task(app: AppHandle, text: String) -> Result<(), String> {
     if std::env::var("NANODIVE_TRACE").is_ok() {
         eprintln!("TRACE task: {text:?}");
     }
-    tauri::async_runtime::spawn(agent::run(app, text, "local"));
+    // "ambient" speech came from an open microphone without being addressed
+    // to Nanodive by name: the model decides whether it was an instruction.
+    let source = if ambient == Some(true) { "ambient" } else { "local" };
+    tauri::async_runtime::spawn(agent::run(app, text, source));
     Ok(())
+}
+
+/// The notes Nanodive reads before every request, for the Memory tab.
+#[tauri::command]
+fn memory_get(state: State<AppState>) -> Value {
+    let dir = memory::folder(&state.cfg_path);
+    let notes: Vec<Value> = memory::NOTES.iter().map(|(id, title, hint, _)| json!({"id": id, "title": title, "hint": hint, "text": memory::read(&dir, id)})).collect();
+    json!({"notes": notes, "folder": dir.to_string_lossy()})
+}
+
+#[tauri::command]
+fn memory_set(state: State<AppState>, id: String, text: String) -> Result<(), String> {
+    memory::write(&memory::folder(&state.cfg_path), &id, &text)
+}
+
+/// Opens the memory folder in the file manager.
+#[tauri::command]
+fn memory_open(state: State<AppState>) -> Result<(), String> {
+    let dir = memory::folder(&state.cfg_path);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    for (id, ..) in memory::NOTES {
+        // Make sure every note exists as a file, so there is something to open.
+        if !dir.join(format!("{id}.md")).exists() {
+            let _ = memory::write(&dir, id, &memory::read(&dir, id));
+        }
+    }
+    let program = if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" };
+    std::process::Command::new(program).arg(&dir).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Answers the countdown before a risky action (go now, or cancel) and the
@@ -272,14 +304,17 @@ fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String>
 
 fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let app = app.clone();
-    let mic = state.cfg.lock().unwrap().stt.mic.clone();
+    let (mic, pause_ms) = {
+        let cfg = state.cfg.lock().unwrap();
+        (cfg.stt.mic.clone(), cfg.stt.pause_ms.clamp(400, 3000))
+    };
     state.recorder.start(&mic)?;
     let session = state.mic_session.fetch_add(1, Ordering::SeqCst) + 1;
     // Feed the waveforms while the microphone is open.
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         // Listen for the end of speech, so nobody has to click to say "done".
-        let mut vad = vad::Vad::default();
+        let mut vad = vad::Vad::with_pause(pause_ms);
         while state.recorder.is_active() && state.mic_session.load(Ordering::SeqCst) == session {
             let level = state.recorder.level();
             let _ = app.emit("mic-level", level);
@@ -960,6 +995,9 @@ fn main() {
             cli_status,
             run_task,
             stop_task,
+            memory_get,
+            memory_set,
+            memory_open,
             cancel_listening,
             forget_listening,
             pair_start,

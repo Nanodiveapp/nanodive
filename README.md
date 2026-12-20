@@ -45,7 +45,9 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **20+ model providers** | Ollama, LM Studio, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Fireworks, Cerebras, Z.ai, Moonshot, Qwen, Hugging Face, LiteLLM, or any OpenAI-compatible endpoint. Model lists are read live from the provider. |
 | **Use the plan you already pay for** | With Codex CLI or Claude Code installed and signed in, Nanodive runs on your ChatGPT or Claude plan. No API key. |
 | **Just talk** | Nanodive hears when you stop talking and acts; no button to press. With hands-free on, the microphone opens again by itself, so you can keep giving the next instruction, even while it is still working. Say "stop" to stop. |
-| **"Hey Nanodive"** | Optional wake word: no click at all. Nanodive listens all the time on your own computer, acts when it hears its name, and takes follow-up instructions for a short while without it. Anything not meant for it is thrown away. |
+| **Your wake phrase, any language** | Optional: no click at all. Choose your own phrase ("Hey Nanodive", "Salut Nano", "يا نانو") and Nanodive, listening on your own computer, acts when it hears it. For a short while after, follow-ups need no phrase: your model decides whether what it heard was meant for it, so talk in the room is ignored. No word lists, so it works in any language. |
+| **Microphone your way** | Click to talk, keep listening, or wake phrase. Set how long a pause ends a request. |
+| **Memory you can read** | Plain Markdown notes it reads before every request: who you are (`user.md`), how it should behave (`instructions.md`), what it has learned (`memory.md`) and what you asked (`history.md`). Edit them in Settings or any editor. Tell it something lasting and it writes it down. |
 | **It keeps the thread** | Requests are a conversation, not one-offs. It knows which page is in front, so "search for best SEO tools" on Bing searches Bing, and "click login" means the login on this page. It remembers the last fifteen minutes of what you asked. |
 | **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |
 | **Instant commands** | "go to google", "search for red shoes", "scroll down", "new tab", "press cmd+k", "open Safari" run in under a second, without calling a model. |
@@ -155,10 +157,12 @@ Each model step took one reply of 2 to 5 seconds. The two countdowns are the saf
 | Setup | Sent | To |
 |---|---|---|
 | Local model (Ollama, LM Studio) + local Whisper | Nothing | |
-| Cloud model | Your task, screenshots and, in Background mode, the names of the controls in the front app or web page (never your other tabs) | The provider you chose |
+| Cloud model | Your task, screenshots, the title and address of the page in front, your memory notes if memory is on, and, in Background mode, the names of the controls in the front app or web page (never your other tabs) | The provider you chose |
 | Codex CLI or Claude Code | Your task and screenshots | OpenAI or Anthropic, through that program |
 | Provider transcription | Your recording | The provider you chose |
 | Mobile control on | Screen frames and step text | Nanodive Cloud, then the browser you signed in from. Not stored. |
+
+With a wake phrase or keep-listening, sound is turned into text on your computer; only text that was addressed to Nanodive, or said right after a request, is sent to your model. Instant commands such as "go to…" and "search for…" are recognised in English; in other languages the same request goes through your model.
 
 API keys are stored in the app's config file on your computer, readable only by your user account. There is no telemetry.
 

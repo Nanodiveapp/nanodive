@@ -28,6 +28,16 @@ pub struct SttCfg {
     /// Listen all the time and act when addressed by name ("Hey Nanodive").
     /// Only with speech recognition on this computer.
     pub wake: bool,
+    /// How the microphone is used: "click" (press to talk), "always" (keep
+    /// listening, everything heard is a request) or "wake" (keep listening,
+    /// act when addressed by a phrase the user chose).
+    pub listen: String,
+    /// The phrases that address Nanodive, separated by commas. Any language.
+    pub wake_phrases: String,
+    /// How long a pause ends a request, in milliseconds.
+    pub pause_ms: u32,
+    /// After a request, for how many seconds the next one needs no wake phrase.
+    pub follow_seconds: u32,
 }
 
 impl Default for SttCfg {
@@ -41,6 +51,10 @@ impl Default for SttCfg {
             mic: String::new(),
             hands_free: false,
             wake: false,
+            listen: String::new(),
+            wake_phrases: "hey nanodive, nanodive".into(),
+            pause_ms: 850,
+            follow_seconds: 25,
         }
     }
 }
@@ -167,6 +181,10 @@ pub struct Config {
     pub background: bool,
     /// Hold the task while the user is moving the mouse.
     pub pause_on_input: bool,
+    /// Read the notes in the memory folder before every request.
+    pub memory: bool,
+    /// Let Nanodive add lasting facts to memory.md by itself.
+    pub memory_learn: bool,
     /// Let screenshots and recordings include the bar (for demos). Off by
     /// default so the model and remote viewers see the screen without it.
     pub show_in_capture: bool,
@@ -188,6 +206,8 @@ impl Default for Config {
             dry_run: false,
             confirm_risky: true,
             pause_on_input: true,
+            memory: true,
+            memory_learn: true,
             background: cfg!(target_os = "macos"),
             show_in_capture: false,
             hotkeys: Hotkeys::default(),
@@ -216,6 +236,12 @@ impl Config {
 
     /// Fills in the values that must never be empty.
     pub fn normalize(&mut self) {
+        // Settings saved by an earlier version used two switches for this.
+        if !matches!(self.stt.listen.as_str(), "click" | "always" | "wake") {
+            self.stt.listen = if self.stt.wake { "wake" } else if self.stt.hands_free { "always" } else { "click" }.into();
+        }
+        self.stt.pause_ms = self.stt.pause_ms.clamp(400, 3000);
+        self.stt.follow_seconds = self.stt.follow_seconds.clamp(0, 300);
         if self.remote.device_id.len() < 16 {
             self.remote.device_id = random_hex(16);
         }

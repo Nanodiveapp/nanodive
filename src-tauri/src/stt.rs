@@ -29,7 +29,8 @@ pub fn unloop(text: &str) -> String {
             _ => {}
         }
     }
-    let text = spoken.trim();
+    // Recognition sometimes opens with a dash or a stray mark.
+    let text = spoken.trim().trim_start_matches(|c: char| !c.is_alphanumeric()).trim();
     let sentences: Vec<&str> = text.split_inclusive(['.', '!', '?']).map(str::trim).filter(|s| !s.is_empty()).collect();
     for (i, s) in sentences.iter().enumerate() {
         if sentences[i + 1..].iter().filter(|other| *other == s).count() >= 2 {
@@ -180,5 +181,7 @@ mod tests {
         assert_eq!(unloop("Thank you. Thank you. Thank you."), "");
         assert_eq!(unloop("[Music] Scroll down."), "Scroll down.");
         assert_eq!(unloop("(gun shots)"), "");
+        assert_eq!(unloop("-  Search for best SEO tools."), "Search for best SEO tools.");
+        assert_eq!(unloop("¿Dónde está?"), "Dónde está?");
     }
 }

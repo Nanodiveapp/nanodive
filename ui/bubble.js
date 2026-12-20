@@ -181,12 +181,12 @@ function showError(message) {
 
 // ---- running tasks ----------------------------------------------------------
 
-async function submit(text) {
+async function submit(text, ambient = false) {
   text = (text ?? q.value).trim();
   if (!text || busy) return;
   q.value = "";
   try {
-    await invoke("run_task", { text });
+    await invoke("run_task", { text, ambient });
   } catch (e) {
     showError(String(e));
   }
@@ -201,23 +201,59 @@ let handsFree = false;      // the setting
 let handsOn = false;        // a hands-free session is running
 let speaking = false;       // speech has started in this recording
 let queued = null;          // said while busy: runs next
-// Wake word: the microphone is always open, and speech is acted on only when
-// it starts with the name, or follows shortly after a request.
-let wake = false;           // the setting (needs speech recognition on this computer)
-let awakeUntil = 0;         // until then, follow-ups need no name
-const FOLLOW_UP_MS = 25000;
-const WAKE = /^[\s,.!]*(?:(?:hey|hi|hay|ok|okay|yo)[\s,.!]+)?(?:nano[\s-]*(?:dive|dyve|die|dives|drive|dave|dev|dyv)|nanno[\s-]*dive|nana[\s-]*dive|neno[\s-]*dive|mano[\s-]*dive)\b[\s,.!?:-]*/i;
+// Wake phrase: the microphone is always open, and speech is acted on when it
+// starts with a phrase the user chose (in any language), or follows shortly
+// after a request. Nothing here knows any language: no word lists.
+let wake = false;           // the microphone mode is "wake" (needs recognition on this computer)
+let phrases = [];           // the user's wake phrases, simplified for comparing
+let followMs = 25000;       // after a request, the next one needs no phrase for this long
+let awakeUntil = 0;
 
-/// What to do with something heard in wake mode: the request to run, "" for
-/// just the name, or null when it was not meant for Nanodive.
-function addressed(text) {
-  const named = WAKE.exec(text);
-  if (named) return text.slice(named[0].length).trim();
-  // Without the name, only something that sounds like an instruction counts,
-  // and only shortly after the last one. Ordinary talk in the room is ignored.
-  return (Date.now() < awakeUntil || busy) && COMMAND.test(text) ? text : null;
+/// Letters and digits only, lower case, accents removed: "Hé, Nanodive!" -> "henanodive".
+const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/// How many single-character edits turn one string into the other.
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const keep = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = keep;
+    }
+  }
+  return row[b.length];
 }
-const COMMAND = /^[\s,.!]*(?:(?:ok|okay|now|then|and|next|so|please|also|again|alright|all right)[\s,.!]+)*(?:go|open|search|google|find|look|click|tap|press|select|choose|scroll|type|write|enter|fill|put|show|close|play|pause|stop|cancel|wait|start|run|copy|paste|delete|remove|send|reply|create|make|add|save|download|upload|switch|move|drag|zoom|refresh|reload|back|forward|visit|take|read|tell|check|log|sign|submit|undo|redo|new|next|previous|yes|no)\b/i;
+
+/// If the text starts with a wake phrase, give or take how speech recognition
+/// spells it, returns what follows the phrase. Otherwise null.
+function afterWakePhrase(text) {
+  const words = text.trim().split(/\s+/);
+  let best = null;
+  for (const phrase of phrases) {
+    // A phrase may be heard as fewer or more words than it was typed in.
+    for (let n = 1; n <= Math.min(words.length, 6); n++) {
+      const start = plain(words.slice(0, n).join(""));
+      if (!start) continue;
+      const off = distance(start, phrase);
+      const allowed = Math.max(1, Math.floor(phrase.length * 0.3));
+      if (off <= allowed && (!best || off < best.off)) best = { off, n };
+    }
+  }
+  return best ? words.slice(best.n).join(" ").replace(/^[\s,.:;!?،。-]+/u, "") : null;
+}
+
+/// What to do with something heard in wake mode: { request, named }, or null
+/// when it was not meant for Nanodive.
+function addressed(text) {
+  const rest = afterWakePhrase(text);
+  if (rest !== null) return { request: rest, named: true };
+  // No phrase: only shortly after a request, and then the model itself
+  // decides whether this was an instruction or just talk in the room.
+  return Date.now() < awakeUntil || busy ? { request: text, named: false } : null;
+}
 
 function say(text, ms) { emit("pill", { text, ms }); }
 // What speech recognition makes of a silent or noisy recording.
@@ -265,15 +301,19 @@ async function finishListening() {
   }
   if (idle && !again) { shell.classList.remove("busy"); if (!busy) caption(""); }
   if (!text || JUNK.test(text)) return;
+  // Anything from an open microphone that was not addressed by name is
+  // "ambient": the model may decide it was not an instruction and ignore it.
+  let ambient = handsOn;
   if (wakeOn()) {
-    const request = addressed(text);
-    if (request === null) return;               // someone talking, but not to us
-    awakeUntil = Date.now() + FOLLOW_UP_MS;
+    const heard = addressed(text);
+    if (heard === null) return;                 // someone talking, but not to us
+    awakeUntil = Date.now() + followMs;
     setArmed();
-    if (!request) { caption("Yes?", "done", 6000); say("Yes?", 6000); return; }
-    text = request;
+    if (!heard.request) { caption("…", "done", 6000); say("…", 6000); return; }
+    text = heard.request;
+    ambient = !heard.named;
   }
-  if (!busy) return submit(text);
+  if (!busy) return submit(text, ambient);
   // Said while a task is running: "stop" stops it, anything else goes next.
   if (STOP_WORDS.test(text)) return invoke("stop_task");
   queued = text;
@@ -286,6 +326,20 @@ function toastNext(text) {
 }
 
 const wakeOn = () => wake && handsOn;
+let phraseShown = "Hey Nanodive";
+
+/// Reads the microphone settings.
+function loadVoice(stt) {
+  const local = stt.mode === "local";
+  handsFree = stt.listen === "always";
+  // An always-open microphone with a wake phrase is only offered when speech
+  // is recognised on this computer, so that nothing overheard leaves it.
+  wake = stt.listen === "wake" && local;
+  const typed = (stt.wake_phrases || "").split(/[,\n]/).map((p) => p.trim()).filter(Boolean);
+  phraseShown = typed[0] || "Hey Nanodive";
+  phrases = typed.map(plain).filter((p) => p.length >= 3);
+  followMs = (stt.follow_seconds ?? 25) * 1000;
+}
 
 /// In wake mode the orb looks calm while it waits for its name, and
 /// "listening" only while it is actually taking requests.
@@ -293,7 +347,7 @@ function setArmed() {
   const waiting = wakeOn() && Date.now() >= awakeUntil && !speaking;
   shell.classList.toggle("armed", waiting);
   emit("wake", { armed: waiting });
-  if (wakeOn()) q.placeholder = waiting ? 'Say "Hey Nanodive"…' : "Listening… just talk";
+  if (wakeOn()) q.placeholder = waiting ? `Say "${phraseShown}"…` : "Listening… just talk";
 }
 setInterval(() => { if (wakeOn()) setArmed(); }, 2000);
 
@@ -318,7 +372,7 @@ async function toggleMic() {
   if (busy && !handsFree && !wake) return;
   handsOn = handsFree || wake;
   // Pressing the button or the shortcut is as good as saying the name.
-  if (wake) awakeUntil = Date.now() + FOLLOW_UP_MS;
+  if (wake) awakeUntil = Date.now() + Math.max(followMs, 15000);
   if (!busy) clearAll();
   startListening();
 }
@@ -357,7 +411,7 @@ async function needsSetup() {
 
 function stayAwake() {
   // After a request, the next one can follow without the name.
-  if (wakeOn()) { awakeUntil = Date.now() + FOLLOW_UP_MS; setArmed(); }
+  if (wakeOn()) { awakeUntil = Date.now() + followMs; setArmed(); }
 }
 
 function runQueued() {
@@ -404,8 +458,16 @@ listen("agent", ({ payload: ev }) => {
       caption(ev.label, "working");
       break;
     case "note":
-      add(el("div", "card error", ev.message));
-      caption(ev.message, "error");
+      add(el("div", ev.tone === "info" ? "card done" : "card error", ev.message));
+      caption(ev.message, ev.tone === "info" ? "working" : "error");
+      break;
+    case "ignored":
+      // Overheard, and not meant for Nanodive: leave no trace.
+      endAsk();
+      setBusy(false);
+      setState("");
+      clearAll();
+      say("", 1);
       break;
     case "done":
       endAsk();
@@ -431,8 +493,7 @@ listen("remote", ({ payload }) => { $("live").hidden = payload.state !== "online
 listen("config", async () => {
   const state = await invoke("get_state");
   hiddenMode = state.config.ui.hide_bubble;
-  handsFree = state.config.stt.hands_free;
-  wake = state.config.stt.wake && state.config.stt.mode === "local";
+  loadVoice(state.config.stt);
   showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   render();
@@ -491,8 +552,7 @@ window.addEventListener("resize", rememberGeometry);
 invoke("remote_info").then((info) => { $("live").hidden = info.status.state !== "online"; });
 invoke("get_state").then((state) => {
   hiddenMode = state.config.ui.hide_bubble;
-  handsFree = state.config.stt.hands_free;
-  wake = state.config.stt.wake && state.config.stt.mode === "local";
+  loadVoice(state.config.stt);
   showSteps = state.config.ui.show_steps;
   applyAccent(state.config.ui);
   setMini(state.config.bubble.mini);

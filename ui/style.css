@@ -350,3 +350,11 @@ body.settings {
 .armed.listening #bar-wave, .armed.listening .orb.big .wave { display: none; }
 .armed.listening .orb.big svg { display: block; }
 @keyframes breathe { 50% { box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.22); } }
+
+/* memory notes */
+textarea.note { width: 100%; background: #fff; border: 2px solid var(--ink, #1b1f2a); border-radius: 12px; padding: 12px 14px; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); resize: vertical; outline: 0; box-shadow: 4px 4px 0 var(--ink, #1b1f2a); }
+textarea.note:focus { border-color: var(--accent); }
+.note-head { display: flex; align-items: baseline; gap: 12px; }
+.note-head .hint { margin-left: auto; }
+.settings .seg button:disabled { opacity: 0.4; cursor: default; }
+.settings input[type="range"] { accent-color: var(--accent); width: 190px; }

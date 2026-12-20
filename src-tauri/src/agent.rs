@@ -1,5 +1,6 @@
 //! The loop: look at the screen, ask the model for one action, do it, repeat.
 use crate::ax;
+use crate::memory;
 use crate::{input, input::Act, providers, quick, screen, AppState};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -104,7 +105,21 @@ fn uses_grid(provider: &providers::Resolved) -> bool {
     provider.spec.id == "gemini" || provider.model.to_lowercase().contains("gemini")
 }
 
-fn system_prompt(w: u32, h: u32, grid: bool) -> String {
+/// What `run_inner` returns when speech from an open microphone turned out
+/// not to be meant for Nanodive.
+const IGNORED: &str = "\u{0}ignored";
+
+fn system_prompt(w: u32, h: u32, grid: bool, ambient: bool, learn: bool) -> String {
+    let overheard = if ambient {
+        "\nThis request was picked up by an always-on microphone, in whatever language the user speaks. It may be an instruction for you, or it may be someone talking to another person, a video, or a misheard noise. If it is not clearly something to do on the computer or a question for you, reply only {\"action\":\"ignore\"} and do nothing."
+    } else {
+        ""
+    };
+    let remember = if learn {
+        "\n- remember: text (saves one lasting fact about the user or how they want things done, when they tell you something worth keeping for next time; put it in a list with the rest of your actions)"
+    } else {
+        ""
+    };
     let space = if grid {
         "a screenshot of the screen as it is now. Give every x and y on a grid that runs from 0 to 1000 across the screenshot and 0 to 1000 down it, with the origin at the top left".to_string()
     } else {
@@ -129,7 +144,7 @@ Actions:
 - open: app (an application name or a web address)
 - wait: waits one second for the screen to settle
 - done: say (one or two sentences for the user: the result, or the answer to their question)
-- ask: say (a question for the user, when you cannot continue without them)
+- ask: say (a question for the user, when you cannot continue without them){remember}
 
 To save time, when the next few actions do not depend on seeing the result of the one before (pressing several listed controls, clicking a field then typing then pressing enter), reply with several at once:
 {{"thought":"Enter the sum.","actions":[{{"action":"press","id":3}},{{"action":"press","id":7}},{{"action":"key","keys":"enter"}}]}}
@@ -140,6 +155,7 @@ Prefer listed controls, "open" and keyboard shortcuts to hunting for icons by pi
 The user talks to you in a running conversation: a new request usually continues the earlier ones and is about what is in front now ("search for X" on a site means that site's own search; "click login" means the login on this page). Never start over somewhere else unless asked.
 Never invent or look for passwords or payment details. Type one only when the user gave it to you in the task itself, and mark that action "risk":"password". Never confirm a purchase, a payment, sending a message, or deleting something unless the task explicitly says to; use "ask" instead.
 When the task does say to, add "risk" to that action: "send" (sends or posts something, submits a form), "delete" (removes something), "pay" (spends money) or "password" (types a secret). The user gets a few seconds to cancel it.
+Reply to the user in the language they used. Requests may come in any language.{overheard}
 Operating system: {os}."#,
         os = std::env::consts::OS
     )
@@ -321,12 +337,18 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
         // Remember this request for a few minutes, for follow-ups.
         let mut recent = state.recent.lock().unwrap();
         let outcome = match &result { Ok(m) => m.clone(), Err(e) => format!("failed: {e}") };
-        recent.push((std::time::Instant::now(), task.clone(), outcome.chars().take(160).collect()));
+        if outcome != IGNORED {
+            recent.push((std::time::Instant::now(), task.clone(), outcome.chars().take(160).collect()));
+            if state.cfg.lock().unwrap().memory {
+                memory::log(&memory::folder(&state.cfg_path), &task, &outcome);
+            }
+        }
         let keep = recent.len().saturating_sub(6);
         recent.drain(..keep);
     }
     state.running.store(false, Ordering::SeqCst);
     match result {
+        Ok(message) if message == IGNORED => emit(&app, json!({"kind": "ignored"})),
         Ok(message) => {
             if state.cfg.lock().unwrap().ui.speak {
                 crate::speak(&state, &message);
@@ -373,7 +395,18 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     let earlier = {
         let recent = state.recent.lock().unwrap();
         let lines: Vec<String> = recent.iter().filter(|(at, _, _)| at.elapsed() < Duration::from_secs(900)).map(|(_, asked, ended)| format!("- \"{asked}\" -> {ended}")).collect();
-        if lines.is_empty() { String::new() } else { format!("Earlier requests in this conversation, already handled:\n{}\n\n", lines.join("\n")) }
+        let dir = memory::folder(&state.cfg_path);
+        let notes = if cfg.memory { memory::for_prompt(&dir) } else { String::new() };
+        let earlier = if !lines.is_empty() {
+            format!("Earlier requests in this conversation, already handled:\n{}\n\n", lines.join("\n"))
+        } else if cfg.memory {
+            // A fresh start: the last things asked before, from the history note.
+            let past = memory::recent_history(&dir, 4);
+            if past.is_empty() { String::new() } else { format!("The last requests before this session:\n{}\n\n", past.join("\n")) }
+        } else {
+            String::new()
+        };
+        format!("{notes}{earlier}")
     };
     let grid = uses_grid(&provider);
     let mut history: Vec<String> = Vec::new();
@@ -434,7 +467,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
 
         emit(app, json!({"kind": "status", "state": "thinking"}));
         let think = std::time::Instant::now();
-        let system = system_prompt(shot.w, shot.h, grid);
+        let system = system_prompt(shot.w, shot.h, grid, source == "ambient", cfg.memory && cfg.memory_learn);
         // Turn grid answers into the same units as pixel answers.
         let map = if grid { screen::Map { sx: shot.map.sx * shot.w as f64 / 1000.0, sy: shot.map.sy * shot.h as f64 / 1000.0, ..shot.map } } else { shot.map };
         let reply = tokio::select! {
@@ -467,6 +500,16 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let batch = actions.len();
         let mut last_label = String::new();
         for (i, action) in actions.iter().enumerate() {
+            if action.action == "ignore" {
+                return Ok(IGNORED.into());
+            }
+            if action.action == "remember" {
+                if cfg.memory && cfg.memory_learn {
+                    let _ = memory::remember(&memory::folder(&state.cfg_path), &action.text);
+                    emit(app, json!({"kind": "note", "message": format!("Remembered: {}", action.text.chars().take(120).collect::<String>()), "tone": "info"}));
+                }
+                continue;
+            }
             if matches!(action.action.as_str(), "done" | "ask") {
                 // "Done" in the same reply as the action was a guess made before
                 // seeing the result. If nothing on screen moved, the action missed.

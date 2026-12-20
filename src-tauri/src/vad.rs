@@ -30,17 +30,24 @@ pub struct Vad {
     speech_ms: u32,
     waited_ms: u32,
     talking: bool,
+    /// How long a pause ends the turn, in milliseconds.
+    pause_ms: u32,
     /// How loud the current speaker has been.
     voice: f32,
 }
 
 impl Default for Vad {
     fn default() -> Self {
-        Vad { floor: 0.01, loud_ms: 0, quiet_ms: 0, speech_ms: 0, waited_ms: 0, talking: false, voice: 0.0 }
+        Vad { floor: 0.01, loud_ms: 0, quiet_ms: 0, speech_ms: 0, waited_ms: 0, talking: false, pause_ms: END_SILENCE_MS, voice: 0.0 }
     }
 }
 
 impl Vad {
+    /// A detector that waits `pause_ms` of silence before calling a request finished.
+    pub fn with_pause(pause_ms: u32) -> Self {
+        Vad { pause_ms, ..Vad::default() }
+    }
+
     /// The level above which sound counts as a voice. Once someone is
     /// talking the bar is lower, so the soft ends of words still count.
     fn threshold(&self) -> f32 {
@@ -91,15 +98,15 @@ impl Vad {
         } else {
             self.quiet_ms += ms;
         }
-        let finished = self.quiet_ms >= END_SILENCE_MS && self.speech_ms >= MIN_SPEECH_MS;
-        let blip = self.quiet_ms >= END_SILENCE_MS && self.speech_ms < MIN_SPEECH_MS;
+        let finished = self.quiet_ms >= self.pause_ms && self.speech_ms >= MIN_SPEECH_MS;
+        let blip = self.quiet_ms >= self.pause_ms && self.speech_ms < MIN_SPEECH_MS;
         if finished || self.speech_ms + self.quiet_ms >= MAX_SPEECH_MS {
-            *self = Vad { floor: self.floor, ..Vad::default() };
+            *self = Vad { floor: self.floor, pause_ms: self.pause_ms, ..Vad::default() };
             return Heard::Ended;
         }
         if blip {
             // A cough or a door: not a request. Go back to waiting.
-            *self = Vad { floor: self.floor, ..Vad::default() };
+            *self = Vad { floor: self.floor, pause_ms: self.pause_ms, ..Vad::default() };
         }
         Heard::Nothing
     }
