@@ -72,12 +72,23 @@ pub struct RemoteCfg {
     pub plan: String,
 }
 
+pub const PRODUCTION_SERVER: &str = "https://nanodive.app";
+/// The address early development builds saved as their default.
+const OLD_DEV_SERVER: &str = "http://localhost:8787";
+
+impl RemoteCfg {
+    /// The server to use: NANODIVE_SERVER when set (for working on Nanodive
+    /// Cloud locally), otherwise the saved one.
+    pub fn server(&self) -> String {
+        std::env::var("NANODIVE_SERVER").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| self.server.clone())
+    }
+}
+
 impl Default for RemoteCfg {
     fn default() -> Self {
         Self {
             enabled: false,
-            // Development builds talk to a Nanodive Cloud running on this machine.
-            server: if cfg!(debug_assertions) { "http://localhost:8787" } else { "https://nanodive.app" }.into(),
+            server: PRODUCTION_SERVER.into(),
             device_id: String::new(),
             token: String::new(),
             account_token: String::new(),
@@ -242,6 +253,16 @@ impl Config {
 
     /// Fills in the values that must never be empty.
     pub fn normalize(&mut self) {
+        // Settings saved by early builds point at a development server on this
+        // computer. Move them to the real service; the sign-in from that
+        // server is not valid on the real one, so it is dropped.
+        if self.remote.server.trim_end_matches('/') == OLD_DEV_SERVER {
+            self.remote.server = PRODUCTION_SERVER.into();
+            self.remote.account_token.clear();
+            self.remote.email.clear();
+            self.remote.plan.clear();
+            self.remote.enabled = false;
+        }
         // Settings saved by an earlier version used two switches for this.
         if !matches!(self.stt.listen.as_str(), "click" | "always" | "wake") {
             self.stt.listen = if self.stt.wake { "wake" } else if self.stt.hands_free { "always" } else { "click" }.into();
@@ -280,5 +301,26 @@ impl Config {
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_development_server_moves_to_the_real_one() {
+        let mut cfg = Config::default();
+        cfg.remote.server = "http://localhost:8787/".into();
+        cfg.remote.account_token = "a".repeat(64);
+        cfg.remote.enabled = true;
+        cfg.normalize();
+        assert_eq!(cfg.remote.server, PRODUCTION_SERVER);
+        assert!(cfg.remote.account_token.is_empty() && !cfg.remote.enabled, "a sign-in from the old server is dropped");
+        let mut custom = Config::default();
+        custom.remote.server = "http://localhost:9000".into();
+        custom.normalize();
+        assert_eq!(custom.remote.server, "http://localhost:9000", "any other address is left alone");
+        assert_eq!(Config::default().remote.server, PRODUCTION_SERVER);
     }
 }

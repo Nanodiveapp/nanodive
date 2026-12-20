@@ -442,7 +442,7 @@ fn remote_info(state: State<AppState>) -> Value {
         "signed_in": !cfg.remote.account_token.is_empty(),
         "email": cfg.remote.email,
         "plan": cfg.remote.plan,
-        "site": cfg.remote.server.trim_end_matches('/'),
+        "site": cfg.remote.server().trim_end_matches('/'),
     })
 }
 
@@ -465,7 +465,7 @@ fn computer_name() -> String {
 async fn account_sign_in(app: AppHandle, state: State<'_, AppState>, email: String, password: String) -> Result<(), String> {
     let (server, device_id) = {
         let cfg = state.cfg.lock().unwrap();
-        (cfg.remote.server.trim_end_matches('/').to_string(), cfg.remote.device_id.clone())
+        (cfg.remote.server().trim_end_matches('/').to_string(), cfg.remote.device_id.clone())
     };
     let body = json!({
         "email": email.trim(),
@@ -508,7 +508,7 @@ async fn account_sign_in(app: AppHandle, state: State<'_, AppState>, email: Stri
 async fn pair_start(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
     let (server, device_id) = {
         let cfg = state.cfg.lock().unwrap();
-        (cfg.remote.server.trim_end_matches('/').to_string(), cfg.remote.device_id.clone())
+        (cfg.remote.server().trim_end_matches('/').to_string(), cfg.remote.device_id.clone())
     };
     let body = json!({"id": device_id, "name": computer_name(), "platform": std::env::consts::OS, "appVersion": env!("CARGO_PKG_VERSION")});
     let res = state.http.post(format!("{server}/api/pair/start")).json(&body).send().await.map_err(|_| format!("Could not reach {server}. Check your connection and try again."))?;
@@ -591,7 +591,7 @@ fn open_site(state: State<AppState>, page: String) -> Result<(), String> {
     if !allowed.contains(&page.as_str()) {
         return Err("Unknown page.".into());
     }
-    let server = state.cfg.lock().unwrap().remote.server.trim_end_matches('/').to_string();
+    let server = state.cfg.lock().unwrap().remote.server().trim_end_matches('/').to_string();
     input::open(&format!("{server}/{page}"))
 }
 

@@ -103,7 +103,7 @@ async fn capture_loop(watching: Arc<AtomicBool>, resend: Arc<AtomicBool>, frames
 async fn session(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let remote = state.cfg.lock().unwrap().remote.clone();
-    let url = ws_url(&remote.server)?;
+    let url = ws_url(&remote.server())?;
     let (ws, _) = tokio::time::timeout(Duration::from_secs(15), tokio_tungstenite::connect_async(&url))
         .await
         .map_err(|_| "The relay did not answer.".to_string())?
