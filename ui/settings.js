@@ -3,10 +3,6 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
-const ICONS = ["openai", "anthropic", "gemini", "openrouter", "ollama", "mistral", "deepseek", "lmstudio", "huggingface"];
-const LIGHT = ["ollama", "huggingface"];
-// Providers that reuse another provider's logo.
-const ICON_FILE = { codex: "openai", claude: "anthropic" };
 const PLAN = { codex: "ChatGPT plan", claude: "Claude plan" };
 const groupOf = (p) => (p.local ? "local" : p.kind === "cli" ? "plan" : "cloud");
 let S = null;
@@ -75,17 +71,13 @@ function isReady(p) {
   return p.id === "custom" ? !!s?.base_url : !!s?.model;
 }
 
+// Each provider's own logo, in its own colours, on a white tile.
 function icon(p) {
-  const tile = el("span", "picon" + (LIGHT.includes(p.id) ? " light" : ""));
-  tile.style.setProperty("--c", p.color);
-  const file = ICON_FILE[p.id] || p.id;
-  if (ICONS.includes(file)) {
-    const glyph = el("i");
-    glyph.style.setProperty("--m", `url(icons/${file}.svg)`);
-    tile.append(glyph);
-  } else {
-    tile.textContent = p.name[0];
-  }
+  const tile = el("span", "picon");
+  const img = el("img");
+  img.src = `icons/p/${p.id}.svg`;
+  img.alt = "";
+  tile.append(img);
   return tile;
 }
 

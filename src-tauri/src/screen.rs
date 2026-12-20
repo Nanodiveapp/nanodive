@@ -25,24 +25,27 @@ pub struct Shot {
     pub sig: Vec<u8>,
 }
 
-const SIG_W: u32 = 48;
-const SIG_H: u32 = 30;
+const SIG_W: u32 = 96;
+const SIG_H: u32 = 60;
 
+/// A coarse picture of the screen: the average brightness of each cell of a
+/// grid. Averaging matters: one new digit or a ticked box moves the average
+/// of the cells it touches, where sampling single points would miss it.
 fn signature(rgb: &image::RgbImage) -> Vec<u8> {
     let (w, h) = rgb.dimensions();
-    let mut sig = Vec::with_capacity((SIG_W * SIG_H) as usize);
-    for gy in 0..SIG_H {
-        for gx in 0..SIG_W {
-            let p = rgb.get_pixel((gx * w / SIG_W + w / (SIG_W * 2)).min(w - 1), (gy * h / SIG_H + h / (SIG_H * 2)).min(h - 1));
-            sig.push(((p[0] as u32 + p[1] as u32 * 2 + p[2] as u32) / 4) as u8);
-        }
+    let mut sums = vec![0u64; (SIG_W * SIG_H) as usize];
+    let mut counts = vec![0u64; (SIG_W * SIG_H) as usize];
+    for (x, y, p) in rgb.enumerate_pixels() {
+        let cell = ((y * SIG_H / h).min(SIG_H - 1) * SIG_W + (x * SIG_W / w).min(SIG_W - 1)) as usize;
+        sums[cell] += p[0] as u64 + p[1] as u64 * 2 + p[2] as u64;
+        counts[cell] += 4;
     }
-    sig
+    sums.iter().zip(&counts).map(|(s, c)| (s / (*c).max(1)) as u8).collect()
 }
 
-/// Whether two screenshots differ by more than a ticking clock or a blinking cursor.
+/// Whether two screenshots differ by more than a blinking cursor.
 pub fn changed(a: &[u8], b: &[u8]) -> bool {
-    a.len() != b.len() || a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 12).count() >= 4
+    a.len() != b.len() || a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 8).count() >= 3
 }
 
 /// The size to send: at most `max_w` wide and small enough that vision models
@@ -116,14 +119,32 @@ mod tests {
 
     #[test]
     fn change_detection_ignores_small_differences() {
-        let a = vec![100u8; 1440];
+        let a = vec![100u8; 5760];
         let mut b = a.clone();
         b[7] = 200;
-        assert!(!changed(&a, &b));
-        for cell in b.iter_mut().take(40) {
-            *cell = 200;
-        }
+        b[8] = 200;
+        assert!(!changed(&a, &b), "a blinking cursor is not a change");
+        b[9] = 120;
         assert!(changed(&a, &b));
+    }
+
+    #[test]
+    fn a_small_new_mark_changes_the_signature() {
+        // One 20 x 34 light digit appearing on a dark 1280 x 800 screen.
+        let blank = image::RgbImage::from_pixel(1280, 800, image::Rgb([70, 66, 68]));
+        let mut digit = blank.clone();
+        for y in 300..334 {
+            for x in 900..904 {
+                digit.put_pixel(x, y, image::Rgb([245, 245, 245]));
+            }
+            for x in 904..920 {
+                if y < 304 || y > 329 {
+                    digit.put_pixel(x, y, image::Rgb([245, 245, 245]));
+                }
+            }
+        }
+        assert!(changed(&signature(&blank), &signature(&digit)));
+        assert!(!changed(&signature(&blank), &signature(&blank)));
     }
 
     #[test]

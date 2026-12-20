@@ -109,6 +109,7 @@ body.overlay { background: transparent; overflow: hidden; pointer-events: none; 
 }
 #pill.answer { white-space: normal; border-radius: 18px; max-width: min(560px, 70vw); line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
 #pill.done { border-color: rgba(52, 211, 153, 0.4); }
+#pill.heard { border-color: rgba(56, 189, 248, 0.45); color: var(--accent-lite); font-style: italic; }
 #pill.ask { border-color: rgba(251, 191, 36, 0.5); color: #fde68a; }
 #pill.error { border-color: rgba(248, 113, 113, 0.45); color: #fecaca; }
 #pill-wave { width: 56px; height: 20px; color: var(--bad); display: none; }
@@ -205,15 +206,10 @@ main p.lead { color: var(--muted); margin: 0 0 18px; line-height: 1.5; max-width
 .prov .name { font-weight: 600; font-size: 13px; line-height: 1.2; }
 .prov .tag { font-size: 11px; color: var(--muted); }
 .prov .ready { position: absolute; top: 8px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-.picon {
-  width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center;
-  background: var(--c, #334155); color: #fff; font-weight: 700; font-size: 15px;
-}
-.picon.light { color: #111; }
-.picon i {
-  width: 20px; height: 20px; background: currentColor;
-  -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat;
-}
+.picon { width: 34px; height: 34px; flex: none; border-radius: 9px; display: grid; place-items: center; background: #fff; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06); }
+.picon img { width: 22px; height: 22px; display: block; }
+.pro { font-size: 9.5px; font-weight: 800; letter-spacing: 0.06em; padding: 2px 6px; border-radius: 99px; background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #3b2500; margin-left: auto; }
+h1 .pro { font-size: 11px; vertical-align: middle; margin-left: 8px; padding: 3px 8px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-top: 14px; }
 .field { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 10px; margin-bottom: 10px; }
 .field:last-child { margin-bottom: 0; }

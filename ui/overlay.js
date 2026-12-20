@@ -33,8 +33,14 @@ async function load() {
 // hidden completely, or folded down to the round button.
 const quiet = () => !!ui && (ui.hide_bubble || mini);
 
+// What you said stays up long enough to read before the status replaces it.
+let heldUntil = 0, heldTimer = null;
+
 function say(text, listening, ms, kind) {
   if (!quiet()) return;
+  clearTimeout(heldTimer);
+  const wait = heldUntil - Date.now();
+  if (wait > 0 && kind !== "heard") { heldTimer = setTimeout(() => say(text, listening, ms, kind), wait); return; }
   clearTimeout(pillTimer);
   pill.hidden = false;
   pill.className = kind ? "answer " + kind : "";
@@ -64,7 +70,7 @@ listen("mic-level", ({ payload: level }) => {
 });
 
 listen("agent", ({ payload: ev }) => {
-  if (ev.kind === "start") say("Starting…");
+  if (ev.kind === "start") { heldUntil = 0; say(`“${ev.task}”`, false, 0, "heard"); heldUntil = Date.now() + 1800; }
   else if (ev.kind === "status") say(ev.state === "looking" ? "Looking…" : "Thinking…");
   else if (ev.kind === "step") say(ev.label);
   else if (ev.kind === "paused") say("Paused: you are using the mouse. Click the round button to continue.", false, 0, "ask");

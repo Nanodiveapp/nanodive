@@ -17,7 +17,7 @@ A lighter take on the idea behind Skydive and Freefall.
 
 [**Download**](https://github.com/xindex2/nanodive/releases/latest) · [Website](https://nanodive.app) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
-<img src="docs/demo.gif" width="820" alt="The Nanodive bar taking a task, working in Calculator and showing the answer on one line">
+<img src="docs/demo.gif" width="820" alt="Nanodive as a small round button: a blue pointer flies to each Calculator button, presses it, and a small pill shows the answer">
 
 </div>
 
@@ -40,12 +40,16 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **Use the plan you already pay for** | With Codex CLI or Claude Code installed and signed in, Nanodive runs on your ChatGPT or Claude plan. No API key. |
 | **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |
 | **Instant commands** | "scroll down", "new tab", "press cmd+k", "type hello", "open Safari" run at once, without calling a model. |
-| **A pointer you can see** | A marker shows where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
+| **A pointer you can see** | A coloured pointer flies to the spot where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
 | **Your shortcuts** | Show, talk and stop each have a global shortcut you can change. Hide the bar completely and work with shortcuts only. |
 | **Asks before risky actions** | A 5-second countdown with Cancel and Now before anything that sends, deletes, pays or enters a password. Checked in code, not left to the model. |
 | **You stay in charge** | Move the mouse while Nanodive is about to act and it pauses until you say continue. A global shortcut stops everything. |
 | **Dry run** | See the next action without anything being clicked. |
-| **Mobile control** | Watch your computer from your phone and send it tasks by typing or talking, through [nanodive.app](https://nanodive.app). |
+| **Mobile control** `PRO` | Watch your computer from your phone and send it tasks by typing or talking, through [nanodive.app](https://nanodive.app). |
+
+### You watch the pointer, not a log
+
+<img src="docs/pointer.png" width="820" alt="A blue pointer pressing a Calculator button while Nanodive sits as a small round button with a status pill">
 
 ### It stays out of your way
 
@@ -121,7 +125,7 @@ Default shortcuts: <kbd>⌥</kbd><kbd>Space</kbd> show or hide, <kbd>⌥</kbd><k
 
 API keys are stored in the app's config file on your computer, readable only by your user account. There is no telemetry.
 
-## Mobile control
+## Mobile control `PRO`
 
 <img src="docs/dashboard.png" width="820" alt="The Nanodive dashboard in a browser, showing a live view of a computer and the steps of a task">
 
