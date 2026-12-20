@@ -31,3 +31,7 @@ You need Rust, Node 18+, and CMake (or pass `--no-default-features` to skip loca
 - Testing and fixes on Windows and Linux.
 - New providers and better prompts for small local models.
 - Translations of the interface.
+
+## How we work together
+
+Please follow the [code of conduct](CODE_OF_CONDUCT.md). How decisions are made is described in [GOVERNANCE.md](GOVERNANCE.md).

@@ -13,9 +13,9 @@ A lighter take on the idea behind Skydive and Freefall.
 [![License: MIT](https://img.shields.io/badge/license-MIT-38bdf8.svg)](LICENSE)
 [![Built with Tauri](https://img.shields.io/badge/built%20with-Tauri%202%20%2B%20Rust-2563eb.svg)](https://tauri.app)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8b98ad.svg)](#platforms)
-[![Stars](https://img.shields.io/github/stars/xindex2/nanodive?style=flat&color=fbbf24)](https://github.com/xindex2/nanodive/stargazers)
+[![Stars](https://img.shields.io/github/stars/Nanodiveapp/nanodive?style=flat&color=fbbf24)](https://github.com/Nanodiveapp/nanodive/stargazers)
 
-[**Download**](https://github.com/xindex2/nanodive/releases/latest) · [Website](https://nanodive.app) · [Sponsor](https://opencollective.com/nanodive) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+[**Download**](https://github.com/Nanodiveapp/nanodive/releases/latest) · [Website](https://nanodive.app) · [Sponsor](https://opencollective.com/nanodive) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
 <img src="docs/demo.gif" width="820" alt="Nanodive as a small round button: a blue pointer flies to each Calculator button, presses it, and a small pill shows the answer">
 
@@ -97,7 +97,7 @@ On Windows, in PowerShell:
 irm https://nanodive.app/install.ps1 | iex
 ```
 
-Or download the latest build from [Releases](https://github.com/xindex2/nanodive/releases/latest). Then open it and follow the short setup: pick a model, set up voice, grant permissions.
+Or download the latest build from [Releases](https://github.com/Nanodiveapp/nanodive/releases/latest). Then open it and follow the short setup: pick a model, set up voice, grant permissions.
 
 To update later, use Settings, General, Check for updates, or run `nanodive --update` in a terminal.
 
@@ -118,7 +118,7 @@ Reports and fixes for Windows and Linux are very welcome.
 You need [Rust](https://rustup.rs), Node 18+, and CMake (for local Whisper).
 
 ```bash
-git clone https://github.com/xindex2/nanodive.git
+git clone https://github.com/Nanodiveapp/nanodive.git
 cd nanodive
 npm install
 npm run dev        # run the app

@@ -669,8 +669,8 @@ fn open_external(url: String) -> Result<(), String> {
 
 // ---- updates ----------------------------------------------------------------
 
-const RELEASES_API: &str = "https://api.github.com/repos/xindex2/nanodive/releases/latest";
-const RELEASES_PAGE: &str = "https://github.com/xindex2/nanodive/releases/latest";
+const RELEASES_API: &str = "https://api.github.com/repos/Nanodiveapp/nanodive/releases/latest";
+const RELEASES_PAGE: &str = "https://github.com/Nanodiveapp/nanodive/releases/latest";
 /// The same installer people run by hand: it fetches the latest release,
 /// replaces the app, and with NANODIVE_RELAUNCH=1 opens it again.
 const INSTALL_COMMAND: &str = "curl -fsSL https://nanodive.app/install.sh | NANODIVE_RELAUNCH=1 sh";
