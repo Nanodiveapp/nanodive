@@ -1,4 +1,4 @@
-# Add your handles once the accounts exist, for example:
-# github: xindex2
-# open_collective: nanodive
+# The Sponsor button on the repository page.
+# The collective must exist at opencollective.com/nanodive before the repository goes public.
+open_collective: nanodive
 custom: ["https://nanodive.app/pricing"]

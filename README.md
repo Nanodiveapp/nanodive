@@ -15,7 +15,7 @@ A lighter take on the idea behind Skydive and Freefall.
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8b98ad.svg)](#platforms)
 [![Stars](https://img.shields.io/github/stars/xindex2/nanodive?style=flat&color=fbbf24)](https://github.com/xindex2/nanodive/stargazers)
 
-[**Download**](https://github.com/xindex2/nanodive/releases/latest) · [Website](https://nanodive.app) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+[**Download**](https://github.com/xindex2/nanodive/releases/latest) · [Website](https://nanodive.app) · [Sponsor](https://opencollective.com/nanodive) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
 <img src="docs/demo.gif" width="820" alt="Nanodive as a small round button: a blue pointer flies to each Calculator button, presses it, and a small pill shows the answer">
 
@@ -199,6 +199,27 @@ ui/          the bar and the settings window (plain HTML, CSS and JS, no build s
 src-tauri/   the app: agent loop, providers, screen, input, voice, mobile control
 docs/        screenshots
 ```
+
+## Sponsors
+
+Nanodive is free and stays free. Sponsors pay for the time it takes to build it.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="https://vibecode.surf"><img src="docs/sponsors/vibecode.svg" width="72" alt="VibeCode.surf logo"><br><b>VibeCode.surf</b></a><br>
+      The AI code editor with a crew of agents that plan, write, run and test your code on your own computer.
+    </td>
+    <td align="center" width="50%">
+      <a href="https://vibevideo.surf"><img src="docs/sponsors/vibevideo.svg" width="72" alt="VibeVideo.surf logo"><br><b>VibeVideo.surf</b></a><br>
+      Create, edit and record videos with a text prompt: recorded, cut, captioned and voiced.
+    </td>
+  </tr>
+</table>
+
+VibeCode.surf and VibeVideo.surf are made by the author of Nanodive.
+
+**[Become a sponsor on Open Collective](https://opencollective.com/nanodive)** and your logo and link go here and on [nanodive.app](https://nanodive.app). Every payment and every expense is public there.
 
 ## Contributing
 
