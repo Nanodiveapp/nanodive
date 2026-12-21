@@ -14,7 +14,8 @@ jobs:
         working-directory: src-tauri
         run: cargo test --no-default-features
 
-  # The full app, with Whisper and sherpa-onnx, on each system: catches a
+  # The full app, with Whisper, on each system, and the real
+  # Parakeet engine downloaded, checked and loaded there: catches a
   # native library that will not build or link before a release does.
   build:
     strategy:
@@ -40,7 +41,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --release 2>&1 | tee build.log || {
+          { cargo test --release && cargo test --release real_engine_loads -- --ignored; } 2>&1 | tee build.log || {
             # Shown on the run's page, so the cause can be read without the full log.
             grep -E "error|LNK[0-9]+|panicked|FAILED" build.log | cut -c1-900 | head -12 | while read -r line; do echo "::error::$line"; done
             exit 1

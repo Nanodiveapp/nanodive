@@ -29,7 +29,8 @@ pub const PARAKEET: Pack = Pack {
     id: "parakeet-v3",
     repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
     files: &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
-    size_mb: 672,
+    // The model (672 MB) and the engine that runs it (about 10 MB).
+    size_mb: 682,
 };
 
 pub fn pack(id: &str) -> Option<&'static Pack> {
@@ -43,7 +44,7 @@ pub fn pack_dir(dir: &Path, id: &str) -> PathBuf {
 /// Whether a speech model is on this computer, whole.
 pub fn installed(dir: &Path, id: &str) -> bool {
     match pack(id) {
-        Some(p) => p.files.iter().all(|f| pack_dir(dir, id).join(f).exists()),
+        Some(p) => p.files.iter().all(|f| pack_dir(dir, id).join(f).exists()) && crate::parakeet::engine_installed(&pack_dir(dir, id)),
         None => whisper_path(dir, id).exists(),
     }
 }
@@ -62,10 +63,10 @@ pub fn whisper_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("ggml-{id}.bin"))
 }
 
-/// The speech models offered: Whisper, and Parakeet where this build has it.
+/// The speech models offered: Whisper, and Parakeet on systems its engine is made for.
 fn speech_models() -> Vec<(&'static str, &'static str, u64)> {
     let mut list = WHISPER.to_vec();
-    if cfg!(feature = "fast-voice") {
+    if crate::parakeet::available() {
         list.push((PARAKEET.id, "Parakeet v3: fast on any computer, 25 European languages (not Arabic, Chinese or Japanese)", PARAKEET.size_mb));
     }
     list
@@ -159,6 +160,25 @@ pub async fn download_pack(app: &AppHandle, http: &reqwest::Client, dir: &Path, 
             return Err("Download was incomplete. Try again.".into());
         }
         tokio::fs::rename(&part, &target).await.map_err(|e| e.to_string())?;
+    }
+    if !crate::parakeet::engine_installed(&folder) {
+        let (url, size) = crate::parakeet::engine_source().ok_or("Parakeet is not available for this kind of computer.")?;
+        let res = http.get(&url).timeout(std::time::Duration::from_secs(20 * 60)).send().await.map_err(|e| format!("Download failed: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("Download failed (engine): {}", res.status()));
+        }
+        // The size is known, so an answer that is far too long is not kept in memory.
+        let mut archive = Vec::with_capacity(size as usize);
+        let mut stream = res.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            archive.extend_from_slice(&chunk.map_err(|e| format!("Download interrupted: {e}"))?);
+            if archive.len() as u64 > size {
+                return Err("The downloaded engine is not the one expected, so it was not used. Try again.".into());
+            }
+        }
+        progress(app, kind, pack.id, (done + size).min(total), total, "downloading");
+        let folder = folder.clone();
+        tokio::task::spawn_blocking(move || crate::parakeet::install_engine(&archive, &folder)).await.map_err(|e| e.to_string())??;
     }
     progress(app, kind, pack.id, total, total, "done");
     Ok(())

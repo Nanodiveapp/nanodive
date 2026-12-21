@@ -9,6 +9,7 @@ mod config;
 mod input;
 mod memory;
 mod models;
+mod parakeet;
 mod providers;
 mod quick;
 mod remote;

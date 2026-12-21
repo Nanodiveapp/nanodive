@@ -4,8 +4,3 @@ incompatible-rust-versions = "fallback"
 # whisper.cpp uses std::filesystem, which needs macOS 10.15 or later.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "10.15"
-
-# sherpa-onnx's Windows libraries use the static C runtime, and one program
-# cannot mix the two kinds. This builds everything else, Whisper included, the same way.
-[target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
