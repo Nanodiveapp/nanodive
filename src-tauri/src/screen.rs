@@ -48,6 +48,12 @@ pub fn changed(a: &[u8], b: &[u8]) -> bool {
     a.len() != b.len() || a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 8).count() >= 3
 }
 
+/// Two screens that are the same but for a detail, such as a different
+/// colour or button being selected.
+pub fn nearly_same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).filter(|(x, y)| x.abs_diff(**y) > 8).count() * 400 < a.len()
+}
+
 /// The size to send: at most `max_w` wide and small enough that vision models
 /// use it as is (28 px patches, 1568 patches, 1568 px on the long edge), so
 /// the coordinates a model returns are pixels of the image we sent.

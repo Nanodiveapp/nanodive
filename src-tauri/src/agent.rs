@@ -55,7 +55,10 @@ impl Action {
             "scroll" => format!("Scroll {}", if self.dy < 0.0 { "up" } else { "down" }),
             "open" => format!("Open {}", self.app),
             "move" => format!("Point{at}"),
-            "drag" => format!("Drag from{}", at.trim_start_matches(" at")),
+            "drag" => match (self.x2, self.y2) {
+                (Some(x2), Some(y2)) => format!("Drag from{} to {x2:.0}, {y2:.0}", at.trim_start_matches(" at")),
+                _ => "Drag".into(),
+            },
             "wait" => "Wait".into(),
             other => other.to_string(),
         }
@@ -415,6 +418,41 @@ async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>, tree: Op
     result?
 }
 
+/// Notices a task going in circles: round after round of the same kind of
+/// thing, with the screen each time back to nearly what it was. A small
+/// detail that did change must not pass for progress.
+#[derive(Default)]
+struct Circles {
+    /// Each round's screen before it acted, and the kinds of things it did.
+    rounds: Vec<(Vec<u8>, String)>,
+    /// Rounds in a row that looked like repeats.
+    repeats: usize,
+}
+
+impl Circles {
+    /// Takes the screen as it is now. True when this looks like going round.
+    fn look(&mut self, sig: &[u8]) -> bool {
+        let same = match self.rounds.last() {
+            Some((_, last)) => self.rounds.iter().rev().take(6).filter(|(s, did)| did == last && screen::nearly_same(s, sig)).count(),
+            None => 0,
+        };
+        self.repeats = if same >= 2 { self.repeats + 1 } else { 0 };
+        self.repeats > 0
+    }
+
+    /// Adds a finished round. What was typed counts, where it was clicked
+    /// does not: missing by a little less each time is still going round.
+    fn acted(&mut self, sig: Vec<u8>, did: String) {
+        self.rounds.push((sig, did));
+        if self.rounds.len() > 12 {
+            self.rounds.remove(0);
+        }
+    }
+}
+
+/// After this many repeated rounds the task is given up, not paid for further.
+const MAX_REPEATS: usize = 6;
+
 /// Whether another window came in front of the page or app being worked on.
 /// Moving to another page is not that, and neither is opening something.
 fn covered(app: &str, url: &str, app_now: &str, url_now: &str, opened: bool) -> bool {
@@ -648,6 +686,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     // same action has now failed to change it.
     let mut before: Option<(Vec<u8>, String)> = None;
     let mut stuck = 0;
+    let mut circles = Circles::default();
     let mut n = 0;
     let capture = || async { tokio::task::spawn_blocking(|| screen::capture(1280, 60)).await.map_err(|e| e.to_string())? };
 
@@ -682,6 +721,12 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                     "Stopped: the last {stuck} actions did nothing (last tried: {label}). Try saying it differently, or pick a stronger model in Settings."
                 ));
             }
+        }
+        if circles.look(&shot.sig) {
+            if circles.repeats >= MAX_REPEATS {
+                return Err("Stopped: the same thing was tried again and again with no result on screen. Try saying it differently, or pick a stronger model in Settings.".into());
+            }
+            history.push("(STOP repeating this. The last rounds did the same kind of thing and the screen is still almost the same as before them, so they had no visible result, whatever changed in a detail. The approach itself is wrong: perhaps a tool option, a colour that cannot be seen on this background, or the wrong tool. Look closely at what is selected, undo or reset it, and use a clearly different way)".into());
         }
         let look_ms = look.elapsed().as_millis() as u64;
         let b64 = base64::engine::general_purpose::STANDARD.encode(&shot.jpeg);
@@ -739,6 +784,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let mut last_label = String::new();
         // This reply opened an app or address, or switched windows with the keyboard.
         let mut opened = false;
+        let mut did = String::new();
         loop {
             let mut action = if let Some(a) = queue.pop_front() {
                 a
@@ -882,6 +928,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                     true
                 }
             };
+            did.push_str(&format!("{} {}{}{}|", action.action, action.text, action.keys, action.target));
             opened |= matches!(action.action.as_str(), "open" | "key");
             if action.action != "wait" {
                 last_label = action.label();
@@ -891,6 +938,9 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                 recipe = None;
                 break;
             }
+        }
+        if !did.is_empty() {
+            circles.acted(shot.sig.clone(), did);
         }
         if !last_label.is_empty() {
             before = Some((shot.sig, last_label));
@@ -951,6 +1001,40 @@ mod tests {
         assert!(!covered("Firefox", "https://a.com/", "Firefox", "https://b.com/", false));
         assert!(!covered("Finder", "", "Notes", "", true));
         assert!(!covered("Notes", "", "Notes", "", false));
+    }
+
+    #[test]
+    fn going_in_circles_is_noticed() {
+        let blank = vec![255u8; 10_000];
+        // Only a detail differs from round to round: another colour selected.
+        let detail = |n: usize| {
+            let mut s = blank.clone();
+            s[n * 10..n * 10 + 9].fill(0);
+            s
+        };
+        let mut c = Circles::default();
+        let mut noticed = Vec::new();
+        for n in 0..5 {
+            noticed.push(c.look(&detail(n)));
+            c.acted(detail(n), "click |drag |".into());
+        }
+        assert_eq!(noticed, [false, false, true, true, true]);
+
+        // A form being filled in: the same little changes, but new text each time.
+        let mut c = Circles::default();
+        for n in 0..6 {
+            assert!(!c.look(&detail(n)));
+            c.acted(detail(n), format!("click |type answer {n}|"));
+        }
+
+        // The same steps that do draw something each time.
+        let mut c = Circles::default();
+        for n in 0..6 {
+            let mut s = blank.clone();
+            s[..n * 900].fill(0);
+            assert!(!c.look(&s));
+            c.acted(s, "click |drag |".into());
+        }
     }
 
     #[test]
