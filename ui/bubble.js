@@ -298,7 +298,9 @@ async function finishListening() {
   if (!again) closeMic();
   speaking = false;
   const idle = !busy;
-  if (idle && !again) { shell.classList.add("busy"); caption("Transcribing", "working"); }
+  // The words read while they were spoken stay up; the final text replaces them.
+  if (idle && !again) { shell.classList.add("busy"); if (!liveText) caption("Transcribing", "working"); }
+  liveText = "";
   let text = "";
   try {
     text = (await invoke("stop_listening", { reopen: again })).trim();
@@ -307,6 +309,7 @@ async function finishListening() {
     if (!again) { shell.classList.remove("busy"); return showError(String(e)); }
   }
   if (idle && !again) { shell.classList.remove("busy"); if (!busy) caption(""); }
+  else if (cap.className === "hearing") caption("");
   if (!text || JUNK.test(text)) return;
   // Anything from an open microphone that was not addressed by name is
   // "ambient": the model may decide it was not an instruction and ignore it.
@@ -383,6 +386,19 @@ async function toggleMic() {
   if (!busy) clearAll();
   startListening();
 }
+
+/// The words so far, read while they are spoken.
+let liveText = "";
+listen("hearing", ({ payload: text }) => {
+  text = String(text || "").trim();
+  // Not while a task is reporting its progress, and not overheard talk while
+  // the wake phrase has not been said.
+  if (!listening || busy || !text || JUNK.test(text)) return;
+  if (wakeOn() && Date.now() >= awakeUntil && !addressed(text)) return;
+  liveText = text;
+  caption(text, "hearing");
+  if (mini) say(text, 2500);
+});
 
 listen("voice", ({ payload }) => {
   if (!listening) return;

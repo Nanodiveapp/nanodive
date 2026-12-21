@@ -55,8 +55,14 @@ fn audio_window(samples: usize) -> i32 {
 }
 
 pub async fn transcribe(app: &AppHandle, samples: Vec<f32>) -> Result<String, String> {
+    transcribe_with(app, samples, false).await
+}
+
+/// `draft` is a reading taken while the person is still talking: it is shown
+/// as they speak, and becomes the answer when nothing was said after it.
+pub async fn transcribe_with(app: &AppHandle, samples: Vec<f32>, draft: bool) -> Result<String, String> {
     // For development: NANODIVE_TRACE=<folder> keeps each recording as it was heard.
-    if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
+    if let (false, Ok(dir)) = (draft, std::env::var("NANODIVE_TRACE")) {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let _ = std::fs::write(format!("{dir}/{stamp}-heard.wav"), audio::wav(&samples));
     }
@@ -76,7 +82,7 @@ pub async fn transcribe(app: &AppHandle, samples: Vec<f32>) -> Result<String, St
     let cfg = state.cfg.lock().unwrap().clone();
     let text = match cfg.stt.mode.as_str() {
         "api" => via_api(&state, &cfg, &samples).await?,
-        "local" => local(&state, &cfg, samples).await?,
+        "local" => local(&state, &cfg, samples, draft).await?,
         _ => return Err("Voice input is off. Turn it on in Settings, under Voice.".into()),
     };
     let text = unloop(&text);
@@ -113,12 +119,12 @@ async fn via_api(state: &AppState, cfg: &crate::config::Config, samples: &[f32])
 }
 
 #[cfg(not(feature = "local-stt"))]
-async fn local(_: &AppState, _: &crate::config::Config, _: Vec<f32>) -> Result<String, String> {
+async fn local(_: &AppState, _: &crate::config::Config, _: Vec<f32>, _: bool) -> Result<String, String> {
     Err("This build has no local Whisper. Choose a transcription API in Settings, under Voice.".into())
 }
 
 #[cfg(feature = "local-stt")]
-async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>) -> Result<String, String> {
+async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>, draft: bool) -> Result<String, String> {
     use std::sync::{Arc, Mutex};
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -157,7 +163,10 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>)
         let auto = language.is_empty() || language == "auto";
         let remembered = if auto {
             let mut heard = HEARD.lock().unwrap();
-            heard.1 += 1;
+            // Drafts are not counted: a long sentence would otherwise ask for a check every few seconds.
+            if !draft {
+                heard.1 += 1;
+            }
             if heard.1 % RECHECK_EVERY == 0 { None } else { heard.0 }
         } else {
             None
@@ -288,6 +297,110 @@ mod speed {
     }
 
     /// The app's own sequence: the first sentence finds the language, the next ones reuse it.
+    /// Streams recordings at real speed, as the microphone would, and
+    /// compares the wait after the speaker stops: reading everything after the
+    /// pause (before) against reading during the pause (now).
+    /// NANODIVE_WAVS="a.wav b.wav" cargo test --release live_reading -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn live_reading() {
+        use std::sync::{Arc, Mutex};
+        let models = dirs_models();
+        let pause_ms: u32 = std::env::var("NANODIVE_PAUSE").ok().and_then(|p| p.parse().ok()).unwrap_or(850);
+        let ctx = Arc::new(WhisperContext::new_with_params(&format!("{models}/ggml-base.bin"), WhisperContextParameters::default()).unwrap());
+        let read = |ctx: &WhisperContext, samples: &[f32]| -> String {
+            let samples = super::trim(samples);
+            if samples.len() < 16000 / 3 {
+                return String::new();
+            }
+            let mut state = ctx.create_state().unwrap();
+            let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+            p.set_n_threads(super::speech_threads());
+            p.set_language(Some("en"));
+            p.set_audio_ctx(super::audio_window(samples.len()));
+            p.set_no_context(true);
+            p.set_single_segment(true);
+            p.set_suppress_blank(true);
+            p.set_temperature_inc(0.0);
+            p.set_print_special(false);
+            p.set_print_progress(false);
+            p.set_print_realtime(false);
+            p.set_print_timestamps(false);
+            state.full(p, samples).unwrap();
+            (0..state.full_n_segments().unwrap()).map(|i| state.full_get_segment_text_lossy(i).unwrap()).collect::<String>().trim().to_string()
+        };
+        let _ = read(&ctx, &read_wav(std::env::var("NANODIVE_WAVS").unwrap().split_whitespace().next().unwrap()));
+        for path in std::env::var("NANODIVE_WAVS").unwrap().split_whitespace() {
+            let mut wav = read_wav(path);
+            wav.extend(std::iter::repeat(0.001).take(16000 * 2));
+            let slice = 800; // 50 ms
+            let mut vad = crate::vad::Vad::with_pause(pause_ms);
+            let mut heard: Vec<f32> = Vec::new();
+            let mut last_voice: Option<Instant> = None;
+            let mut last_draft: Option<Instant> = None;
+            let running: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+            let done: Arc<Mutex<Vec<(Instant, Instant, String)>>> = Arc::new(Mutex::new(Vec::new()));
+            let mut drafts = 0;
+            let mut ended = None;
+            let start = Instant::now();
+            for (i, chunk) in wav.chunks(slice).enumerate() {
+                let due = start + std::time::Duration::from_millis(50 * (i as u64 + 1));
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                heard.extend_from_slice(chunk);
+                let level = chunk.iter().fold(0f32, |m, s| m.max(s.abs()));
+                if vad.feed(level, 50) == crate::vad::Heard::Ended {
+                    ended = Some(Instant::now());
+                    break;
+                }
+                if !vad.talking() {
+                    continue;
+                }
+                let now = Instant::now();
+                if vad.quiet_ms() == 0 {
+                    last_voice = Some(now);
+                }
+                let voice = last_voice.unwrap_or(now) + std::time::Duration::from_millis(150);
+                let busy = running.lock().unwrap().is_some();
+                let read_since = done.lock().unwrap().iter().any(|(t, _, _)| *t >= voice) || running.lock().unwrap().map_or(false, |t| t >= voice);
+                let likely_end = vad.quiet_ms() >= 250 && !read_since;
+                let update = vad.quiet_ms() == 0 && vad.speech_ms() >= 400 && last_draft.map_or(true, |t| now - t >= std::time::Duration::from_millis(700));
+                if !busy && (likely_end || update) {
+                    last_draft = Some(now);
+                    drafts += 1;
+                    *running.lock().unwrap() = Some(now);
+                    let (ctx, snap, running, done) = (ctx.clone(), heard.clone(), running.clone(), done.clone());
+                    std::thread::spawn(move || {
+                        let text = read(&ctx, &snap);
+                        *running.lock().unwrap() = None;
+                        done.lock().unwrap().push((now, Instant::now(), text));
+                    });
+                }
+            }
+            let ended = ended.expect("the recording never ended");
+            let voice = last_voice.unwrap() + std::time::Duration::from_millis(150);
+            let (now_wait, now_text) = loop {
+                if let Some((_, at, text)) = done.lock().unwrap().iter().rev().find(|(t, _, _)| *t >= voice) {
+                    break (at.saturating_duration_since(ended), text.clone());
+                }
+                if running.lock().unwrap().map_or(true, |t| t < voice) {
+                    let t = Instant::now();
+                    let text = read(&ctx, &heard);
+                    break (t.elapsed() + t.saturating_duration_since(ended), text);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            while running.lock().unwrap().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let t = Instant::now();
+            let before_text = read(&ctx, &heard);
+            let before_wait = t.elapsed();
+            let name = path.rsplit('/').next().unwrap();
+            println!("{name}: {drafts} live readings | wait after the pause: before {:.2} s, now {:.2} s", before_wait.as_secs_f64(), now_wait.as_secs_f64());
+            println!("   before: {before_text:?}\n   now:    {now_text:?}");
+        }
+    }
+
     #[test]
     #[ignore]
     fn remembered_language() {

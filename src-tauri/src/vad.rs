@@ -58,6 +58,21 @@ impl Vad {
         if self.talking { (bar * 0.7).max(self.voice * 0.25) } else { bar }
     }
 
+    /// Someone is talking, though they may be between words.
+    pub fn talking(&self) -> bool {
+        self.talking
+    }
+
+    /// How long the current speaker has been quiet, in milliseconds.
+    pub fn quiet_ms(&self) -> u32 {
+        if self.talking { self.quiet_ms } else { 0 }
+    }
+
+    /// How much speech this turn has held so far, in milliseconds.
+    pub fn speech_ms(&self) -> u32 {
+        if self.talking { self.speech_ms } else { 0 }
+    }
+
     /// Takes the peak level (0 to 1) of the last `ms` milliseconds.
     pub fn feed(&mut self, level: f32, ms: u32) -> Heard {
         let loud = level > self.threshold();

@@ -18,6 +18,10 @@ pub struct Recorder {
     /// Set to drop all but the last moment of what has been recorded, without
     /// closing the microphone. Used while waiting through long silences.
     forget: Arc<AtomicBool>,
+    /// What has been recorded so far, at the microphone's own rate, so it can
+    /// be read while the recording goes on.
+    live: Arc<Mutex<Vec<f32>>>,
+    rate: Arc<AtomicU32>,
 }
 
 /// Names of the microphones on this computer.
@@ -39,6 +43,12 @@ impl Recorder {
         self.forget.store(true, Ordering::Relaxed);
     }
 
+    /// A copy of the recording so far, mono at 16 kHz, without stopping it.
+    pub fn snapshot(&self) -> Vec<f32> {
+        let copy = self.live.lock().unwrap().clone();
+        resample(&copy, self.rate.load(Ordering::Relaxed), RATE)
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Relaxed)
     }
@@ -53,7 +63,9 @@ impl Recorder {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let (device, level, forget) = (device.to_string(), self.level.clone(), self.forget.clone());
         forget.store(false, Ordering::Relaxed);
-        let handle = std::thread::spawn(move || record(&device, level, forget, stop_rx, ready_tx));
+        self.live.lock().unwrap().clear();
+        let (live, rate) = (self.live.clone(), self.rate.clone());
+        let handle = std::thread::spawn(move || record(&device, level, forget, live, rate, stop_rx, ready_tx));
         match ready_rx.recv() {
             Ok(Ok(())) => {
                 self.active.store(true, Ordering::Relaxed);
@@ -75,7 +87,7 @@ impl Recorder {
     }
 }
 
-fn record(wanted: &str, level: Arc<AtomicU32>, forget: Arc<AtomicBool>, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<(), String>>) -> Vec<f32> {
+fn record(wanted: &str, level: Arc<AtomicU32>, forget: Arc<AtomicBool>, buf: Arc<Mutex<Vec<f32>>>, live_rate: Arc<AtomicU32>, stop: mpsc::Receiver<()>, ready: mpsc::Sender<Result<(), String>>) -> Vec<f32> {
     let fail = |msg: String| {
         let _ = ready.send(Err(msg));
         Vec::new()
@@ -96,7 +108,7 @@ fn record(wanted: &str, level: Arc<AtomicU32>, forget: Arc<AtomicBool>, stop: mp
     };
     let channels = config.channels() as usize;
     let rate = config.sample_rate().0;
-    let buf = Arc::new(Mutex::new(Vec::<f32>::new()));
+    live_rate.store(rate, Ordering::Relaxed);
     let cap = rate as usize * MAX_SECONDS;
     let on_error = |e| eprintln!("microphone stream error: {e}");
 

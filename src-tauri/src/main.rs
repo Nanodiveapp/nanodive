@@ -94,6 +94,79 @@ pub struct AppState {
     pub decision: Mutex<Option<tokio::sync::oneshot::Sender<bool>>>,
     /// The system voice reading an answer aloud, if one is speaking.
     pub speech: Mutex<Option<std::process::Child>>,
+    /// Speech read while it is being spoken.
+    pub live: Mutex<Live>,
+}
+
+/// Speech is read while the person talks, so the words show up as they speak
+/// and, most of the time, the text is ready the moment they stop.
+#[derive(Default)]
+pub struct Live {
+    /// The microphone session `last_voice` belongs to.
+    session: u64,
+    /// When a voice was last heard in that session.
+    last_voice: Option<std::time::Instant>,
+    /// A reading under way: its session and when its sound was taken.
+    running: Option<(u64, std::time::Instant)>,
+    /// The last few finished readings: session, when the sound was taken, and the text.
+    done: Vec<(u64, std::time::Instant, Result<String, String>)>,
+}
+
+/// A reading that started this long after the last word holds the whole request.
+const AFTER_LAST_WORD: std::time::Duration = std::time::Duration::from_millis(150);
+/// While someone talks, the words on screen are brought up to date this often.
+const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(700);
+/// Quiet this long after speech is taken as the likely end, and read at once.
+const LIKELY_END_MS: u32 = 250;
+
+/// Reads what has been recorded so far, without stopping the microphone.
+fn read_draft(app: &AppHandle, session: u64) {
+    let state = app.state::<AppState>();
+    let samples = state.recorder.snapshot();
+    if samples.is_empty() {
+        return;
+    }
+    let taken = std::time::Instant::now();
+    state.live.lock().unwrap().running = Some((session, taken));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let heard = stt::transcribe_with(&app, samples, true).await;
+        if let Ok(text) = &heard {
+            if state.mic_session.load(Ordering::SeqCst) == session {
+                let _ = app.emit("hearing", text);
+            }
+        }
+        let mut live = state.live.lock().unwrap();
+        if live.running == Some((session, taken)) {
+            live.running = None;
+        }
+        live.done.push((session, taken, heard));
+        if live.done.len() > 4 {
+            let _ = live.done.remove(0);
+        }
+    });
+}
+
+/// The text of a reading taken after the last word of `session`, waiting
+/// for one that is under way. None when there is none to use.
+async fn finished_draft(state: &AppState, session: u64, last_voice: Option<std::time::Instant>) -> Option<Result<String, String>> {
+    let last_voice = last_voice?;
+    let covers = |t: std::time::Instant| t >= last_voice + AFTER_LAST_WORD;
+    let give_up = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        {
+            let live = state.live.lock().unwrap();
+            if let Some((_, _, heard)) = live.done.iter().rev().find(|(s, t, _)| *s == session && covers(*t)) {
+                return Some(heard.clone());
+            }
+            let under_way = matches!(live.running, Some((s, t)) if s == session && covers(t));
+            if !under_way || std::time::Instant::now() > give_up {
+                return None;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
 }
 
 // ---- macOS specifics -------------------------------------------------------
@@ -314,17 +387,23 @@ fn start_listening(app: AppHandle, state: State<AppState>) -> Result<(), String>
 
 fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
     let app = app.clone();
-    let (mic, pause_ms) = {
+    let (mic, pause_ms, local) = {
         let cfg = state.cfg.lock().unwrap();
-        (cfg.stt.mic.clone(), cfg.stt.pause_ms.clamp(400, 3000))
+        (cfg.stt.mic.clone(), cfg.stt.pause_ms.clamp(400, 3000), cfg.stt.mode == "local")
     };
     state.recorder.start(&mic)?;
     let session = state.mic_session.fetch_add(1, Ordering::SeqCst) + 1;
+    {
+        let mut live = state.live.lock().unwrap();
+        live.session = session;
+        live.last_voice = None;
+    }
     // Feed the waveforms while the microphone is open.
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         // Listen for the end of speech, so nobody has to click to say "done".
         let mut vad = vad::Vad::with_pause(pause_ms);
+        let mut last_draft: Option<std::time::Instant> = None;
         while state.recorder.is_active() && state.mic_session.load(Ordering::SeqCst) == session {
             let level = state.recorder.level();
             let _ = app.emit("mic-level", level);
@@ -333,6 +412,28 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
                 vad::Heard::Ended => { let _ = app.emit("voice", "ended"); }
                 vad::Heard::Idle => { let _ = app.emit("voice", "idle"); }
                 vad::Heard::Nothing => {}
+            }
+            // Speech recognised on this computer is read as it is spoken.
+            // (A transcription service would charge for every reading.)
+            if local && vad.talking() {
+                let now = std::time::Instant::now();
+                let (busy, read_since_voice) = {
+                    let mut live = state.live.lock().unwrap();
+                    if vad.quiet_ms() == 0 {
+                        live.last_voice = Some(now);
+                    }
+                    let voice = live.last_voice.unwrap_or(now);
+                    let since = live.done.iter().any(|(s, t, _)| *s == session && *t >= voice + AFTER_LAST_WORD)
+                        || matches!(live.running, Some((s, t)) if s == session && t >= voice + AFTER_LAST_WORD);
+                    (live.running.is_some(), since)
+                };
+                let quiet = vad.quiet_ms();
+                let likely_end = quiet >= LIKELY_END_MS && !read_since_voice;
+                let update = quiet == 0 && vad.speech_ms() >= 400 && last_draft.map_or(true, |t| now - t >= DRAFT_EVERY);
+                if !busy && (likely_end || update) {
+                    last_draft = Some(now);
+                    read_draft(&app, session);
+                }
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
@@ -358,6 +459,11 @@ fn cancel_listening(state: State<AppState>) {
 
 #[tauri::command]
 async fn stop_listening(app: AppHandle, state: State<'_, AppState>, reopen: Option<bool>) -> Result<String, String> {
+    let session = state.mic_session.load(Ordering::SeqCst);
+    let last_voice = {
+        let live = state.live.lock().unwrap();
+        if live.session == session { live.last_voice } else { None }
+    };
     let samples = state.recorder.stop()?;
     // Hands-free: open the microphone again before the slow part, so words
     // said while this recording is being read are not lost.
@@ -365,7 +471,11 @@ async fn stop_listening(app: AppHandle, state: State<'_, AppState>, reopen: Opti
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
         let _ = open_mic(&app, &state);
     }
-    let heard = stt::transcribe(&app, samples).await;
+    // Usually the text was read during the pause that ended the request.
+    let heard = match finished_draft(&state, session, last_voice).await {
+        Some(heard) => heard,
+        None => stt::transcribe(&app, samples).await,
+    };
     if std::env::var("NANODIVE_TRACE").is_ok() {
         eprintln!("TRACE heard: {heard:?}");
     }
@@ -974,6 +1084,7 @@ fn main() {
                 remote_status: Mutex::new(json!({"state": "off", "detail": ""})),
                 hotkeys: Mutex::new(Vec::new()),
                 speech: Mutex::new(None),
+                live: Mutex::new(Live::default()),
                 decision: Mutex::new(None),
                 pairing: std::sync::atomic::AtomicU64::new(0),
                 mic_session: std::sync::atomic::AtomicU64::new(0),

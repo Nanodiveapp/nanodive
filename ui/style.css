@@ -49,6 +49,7 @@ body.bubble { background: transparent; overflow: hidden; padding: 8px; user-sele
 #caption-text { flex: 1; min-width: 0; padding-top: 3px; user-select: text; -webkit-user-select: text; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
 #caption.working #caption-text::after { content: "…"; animation: blink 1.2s steps(3) infinite; }
 #caption.done #caption-text { color: var(--text); }
+#caption.hearing #caption-text { color: var(--text); }
 #caption.error #caption-text { color: #fecaca; }
 #caption button { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); display: grid; place-items: center; }
 #caption button:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
