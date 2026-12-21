@@ -32,22 +32,15 @@ pub const PARAKEET: Pack = Pack {
     size_mb: 672,
 };
 
-pub const KOKORO: Pack = Pack {
-    id: "kokoro",
-    repo: "csukuangfj/kokoro-int8-multi-lang-v1_0",
-    files: &["model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt"],
-    size_mb: 149,
-};
-
 pub fn pack(id: &str) -> Option<&'static Pack> {
-    [&PARAKEET, &KOKORO].into_iter().find(|p| p.id == id)
+    (id == PARAKEET.id).then_some(&PARAKEET)
 }
 
 pub fn pack_dir(dir: &Path, id: &str) -> PathBuf {
     dir.join(id)
 }
 
-/// Whether a speech model or voice is on this computer, whole.
+/// Whether a speech model is on this computer, whole.
 pub fn installed(dir: &Path, id: &str) -> bool {
     match pack(id) {
         Some(p) => p.files.iter().all(|f| pack_dir(dir, id).join(f).exists()),

@@ -16,7 +16,6 @@ mod replay;
 mod screen;
 mod stt;
 mod vad;
-mod voice;
 
 use config::{Config, ProviderCfg};
 use serde_json::{json, Value};
@@ -30,12 +29,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// Side of the window when the bar is collapsed to its round button.
 /// Stops the system voice if it is reading an answer.
-/// Counts answers to be spoken, so one still being prepared is not played
-/// after it was stopped or replaced.
-static SPEECH_TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 pub fn hush(state: &AppState) {
-    SPEECH_TURN.fetch_add(1, Ordering::SeqCst);
     if let Some(mut child) = state.speech.lock().unwrap().take() {
         let _ = child.kill();
         let _ = child.wait();
@@ -44,33 +38,10 @@ pub fn hush(state: &AppState) {
 
 /// Reads text aloud with the operating system's own voice: no key, no network.
 /// The text goes in on standard input, so nothing in it can act as a command.
-pub fn speak(app: &AppHandle, text: &str) {
+pub fn speak(state: &AppState, text: &str) {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let state = app.state::<AppState>();
-    let state = state.inner();
     hush(state);
-    // The natural voice, for answers in English, when it is chosen and on this computer.
-    let natural = state.cfg.lock().unwrap().ui.voice == "kokoro" && models::installed(&state.models_dir, models::KOKORO.id) && voice::is_english(text);
-    if natural {
-        let turn = SPEECH_TURN.load(Ordering::SeqCst);
-        let (app, folder) = (app.clone(), models::pack_dir(&state.models_dir, models::KOKORO.id));
-        let text: String = text.chars().take(600).collect();
-        std::thread::spawn(move || {
-            let state = app.state::<AppState>();
-            match voice::render(&folder, &text) {
-                // Not if it was stopped, or another answer came, while this one was prepared.
-                Ok(file) if SPEECH_TURN.load(Ordering::SeqCst) == turn => {
-                    if let Ok(child) = voice::player(&file).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
-                        *state.speech.lock().unwrap() = Some(child);
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("natural voice: {e}"),
-            }
-        });
-        return;
-    }
     let mut command = if cfg!(target_os = "macos") {
         let mut c = Command::new("say");
         c.args(["-f", "-"]);
@@ -575,32 +546,6 @@ async fn download_whisper(app: AppHandle, state: State<'_, AppState>, id: String
 #[tauri::command]
 fn delete_whisper(state: State<AppState>, id: String) -> Result<(), String> {
     models::delete_whisper(&state.models_dir, &id)
-}
-
-/// Whether this build has the natural voice, and whether it is downloaded.
-#[tauri::command]
-fn voice_status(state: State<AppState>) -> Value {
-    json!({
-        "available": cfg!(feature = "fast-voice"),
-        "installed": models::installed(&state.models_dir, models::KOKORO.id),
-        "size_mb": models::KOKORO.size_mb,
-    })
-}
-
-#[tauri::command]
-async fn download_voice(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    models::download_pack(&app, &state.http, &state.models_dir, &models::KOKORO, "voice").await
-}
-
-#[tauri::command]
-fn delete_voice(state: State<AppState>) -> Result<(), String> {
-    models::delete_pack(&state.models_dir, models::KOKORO.id)
-}
-
-/// Says a short sentence in the chosen voice, to hear what it sounds like.
-#[tauri::command]
-fn try_voice(app: AppHandle) {
-    speak(&app, "Hi, I'm Nanodive. I opened the first result for you.");
 }
 
 #[tauri::command]
@@ -1298,10 +1243,6 @@ fn main() {
             whisper_models,
             download_whisper,
             delete_whisper,
-            voice_status,
-            download_voice,
-            delete_voice,
-            try_voice,
             ollama_pull,
             permissions,
             open_permission,

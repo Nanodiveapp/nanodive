@@ -423,9 +423,7 @@ $("mic-test").addEventListener("click", async () => {
 
 listen("download", ({ payload: d }) => {
   const pct = d.total ? Math.round((d.done / d.total) * 100) : 0;
-  if (d.kind === "voice") {
-    $("voice-bar").firstElementChild.style.width = pct + "%";
-  } else if (d.kind === "whisper") {
+  if (d.kind === "whisper") {
     const fill = document.querySelector(`#whisper-list [data-id="${d.id}"] .bar > div`);
     if (fill) fill.style.width = pct + "%";
   } else {
@@ -540,7 +538,6 @@ function renderLook() {
   $("ui-hide").checked = ui.hide_bubble;
   $("ui-steps").checked = ui.show_steps;
   $("ui-speak").checked = ui.speak;
-  renderVoiceChoice();
   $("ui-ptr-color").value = ui.pointer_color;
   $("ui-ptr-size").value = ui.pointer_size;
   $("ui-ptr-label").textContent = `${ui.pointer_size} points`;
@@ -562,38 +559,6 @@ for (const [id, key, numeric] of [["ui-accent", "accent"], ["ui-orb", "orb_size"
 }
 $("ui-steps").addEventListener("change", (e) => { S.config.ui.show_steps = e.target.checked; save(); });
 $("ui-speak").addEventListener("change", (e) => { S.config.ui.speak = e.target.checked; save(); });
-
-/// The natural voice: download it once, then pick it or the computer's own.
-async function renderVoiceChoice() {
-  const v = await invoke("voice_status");
-  $("voice-row").hidden = !v.available;
-  if (!v.available) return;
-  const chosen = v.installed && S.config.ui.voice === "kokoro" ? "kokoro" : "system";
-  document.querySelectorAll("#voice-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === chosen));
-  $("voice-seg").querySelector('[data-v="kokoro"]').disabled = !v.installed;
-  $("voice-get").hidden = v.installed;
-  $("voice-get").textContent = `Download (${v.size_mb} MB)`;
-}
-document.querySelectorAll("#voice-seg button").forEach((b) =>
-  b.addEventListener("click", () => { S.config.ui.voice = b.dataset.v; save(); renderVoiceChoice(); })
-);
-$("voice-try").addEventListener("click", async () => { await saveNow(); invoke("try_voice"); });
-$("voice-get").addEventListener("click", async () => {
-  const get = $("voice-get");
-  get.disabled = true;
-  get.textContent = "Downloading…";
-  $("voice-bar").hidden = false;
-  try {
-    await invoke("download_voice");
-    S.config.ui.voice = "kokoro";
-    save();
-  } catch (e) {
-    toast(String(e));
-  }
-  get.disabled = false;
-  $("voice-bar").hidden = true;
-  renderVoiceChoice();
-});
 $("ui-hide").addEventListener("change", (e) => {
   S.config.ui.hide_bubble = e.target.checked;
   save();
