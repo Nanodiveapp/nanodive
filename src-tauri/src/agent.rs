@@ -1,6 +1,7 @@
 //! The loop: look at the screen, ask the model for one action, do it, repeat.
 use crate::ax;
 use crate::memory;
+use crate::replay;
 use crate::{input, input::Act, providers, quick, screen, AppState};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,9 @@ pub struct Action {
     /// The name of that control, filled in from the list for display.
     #[serde(skip_deserializing)]
     pub target: String,
+    /// The kind of that control ("button", "field" and so on).
+    #[serde(skip_deserializing)]
+    pub target_kind: String,
 }
 
 impl Action {
@@ -92,6 +96,96 @@ pub fn parse_actions(reply: &str) -> Result<Vec<Action>, String> {
         return Err("the reply has no \"action\"".into());
     }
     Ok(list)
+}
+
+/// Picks finished actions out of a reply that is still being written, so
+/// each can run while the model writes the next. Only replies with an
+/// "actions" list are read this way; a single action waits for the end.
+#[derive(Default)]
+pub struct Unfolding {
+    /// How many actions have been handed out.
+    taken: usize,
+    thought: Option<String>,
+}
+
+impl Unfolding {
+    /// The actions completed since the last call, given the whole reply so far.
+    pub fn feed(&mut self, reply: &str) -> Vec<Action> {
+        let Some(key) = reply.find("\"actions\"") else { return Vec::new() };
+        if self.thought.is_none() {
+            // The thought is written before the list.
+            self.thought = Some(
+                reply[..key]
+                    .find("\"thought\"")
+                    .and_then(|t| string_after(&reply[t + 9..key]))
+                    .unwrap_or_default(),
+            );
+        }
+        let Some(open) = reply[key..].find('[').map(|i| key + i) else { return Vec::new() };
+        let mut found = Vec::new();
+        let (mut depth, mut start, mut in_str, mut escaped) = (0usize, 0usize, false, false);
+        for (i, c) in reply[open + 1..].char_indices() {
+            let at = open + 1 + i;
+            if in_str {
+                match (escaped, c) {
+                    (true, _) => escaped = false,
+                    (false, '\\') => escaped = true,
+                    (false, '"') => in_str = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                '"' => in_str = true,
+                '{' => {
+                    if depth == 0 {
+                        start = at;
+                    }
+                    depth += 1;
+                }
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        found.push(&reply[start..=at]);
+                    }
+                }
+                ']' if depth == 0 => break,
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for text in found.iter().skip(self.taken).take(MAX_BATCH.saturating_sub(self.taken)) {
+            self.taken += 1;
+            let Ok(mut action) = serde_json::from_str::<Action>(text) else { continue };
+            if self.taken == 1 && action.thought.is_empty() {
+                action.thought = self.thought.clone().unwrap_or_default();
+            }
+            if !action.action.is_empty() {
+                out.push(action);
+            }
+        }
+        out
+    }
+
+    /// Whether any action came out of the list.
+    pub fn started(&self) -> bool {
+        self.taken > 0
+    }
+}
+
+/// The JSON string that follows a key, such as `: "text"`, once it is complete.
+fn string_after(rest: &str) -> Option<String> {
+    let open = rest.find('"')?;
+    let mut escaped = false;
+    for (i, c) in rest[open + 1..].char_indices() {
+        match (escaped, c) {
+            (true, _) => escaped = false,
+            (false, '\\') => escaped = true,
+            (false, '"') => return serde_json::from_str(&rest[open..=open + 1 + i]).ok(),
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -321,6 +415,97 @@ async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>, tree: Op
     result?
 }
 
+/// A step that worked, as a recipe keeps it. None when it depends on where
+/// something was drawn, which may be elsewhere next time.
+fn to_step(a: &Action) -> Option<replay::Step> {
+    let mut step = replay::Step { action: a.action.clone(), kind: String::new(), label: String::new(), text: String::new(), keys: String::new(), app: String::new(), dy: 0.0 };
+    match a.action.as_str() {
+        "press" | "set" if !a.target.trim().is_empty() => {
+            step.kind = a.target_kind.clone();
+            step.label = a.target.clone();
+            step.text = a.text.clone();
+        }
+        "key" => step.keys = a.keys.clone(),
+        "open" => step.app = a.app.clone(),
+        "type" if a.x.is_none() => step.text = a.text.clone(),
+        "scroll" if a.x.is_none() => step.dy = a.dy,
+        "wait" => {}
+        _ => return None,
+    }
+    Some(step)
+}
+
+/// Does a saved recipe again. On failure, says how many steps were done and why it stopped.
+async fn replay_recipe(app: &AppHandle, cfg: &crate::config::Config, recipe: &replay::Recipe) -> Result<(), (usize, String)> {
+    let state = app.state::<AppState>();
+    for (k, step) in recipe.steps.iter().enumerate() {
+        if state.stop.load(Ordering::SeqCst) {
+            return Err((k, "the user stopped it".into()));
+        }
+        let action = Action {
+            action: step.action.clone(),
+            text: step.text.clone(),
+            keys: step.keys.clone(),
+            app: step.app.clone(),
+            dy: step.dy,
+            target: step.label.clone(),
+            target_kind: step.kind.clone(),
+            ..Default::default()
+        };
+        emit(app, json!({"kind": "step", "n": k + 1, "label": action.label(), "thought": "", "replay": true}));
+        if cfg.pause_on_input && user_is_moving(app).await {
+            return Err((k, "the user took the mouse".into()));
+        }
+        let done = if matches!(step.action.as_str(), "press" | "set") {
+            // The control may take a moment to appear after the step before.
+            let mut result = Err(format!("\"{}\" was not on screen", step.label));
+            for _ in 0..8 {
+                let tree = tokio::task::spawn_blocking(ax::snapshot).await.ok().flatten();
+                if let Some(element) = tree.as_ref().and_then(|t| t.items.iter().find(|e| e.kind == step.kind && e.label == step.label)) {
+                    result = if step.action == "press" { element.press() } else { element.set_text(&step.text) };
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            result
+        } else {
+            execute(app, &action, None, None).await
+        };
+        if let Err(e) = done {
+            return Err((k, e));
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    Ok(())
+}
+
+/// Escape pressed twice within this long stops the task, from any app.
+const DOUBLE_ESCAPE: Duration = Duration::from_millis(700);
+
+/// While a task runs, Escape pressed twice in a row stops it, wherever the
+/// focus is. The key is only read, never taken: Escape still reaches the app.
+fn watch_escape(app: &AppHandle) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        let state = app.state::<AppState>();
+        let (mut was_down, mut last_press) = (input::escape_down(), None::<std::time::Instant>);
+        while state.running.load(Ordering::SeqCst) {
+            let down = input::escape_down();
+            if down && !was_down {
+                let now = std::time::Instant::now();
+                if last_press.is_some_and(|t| now - t < DOUBLE_ESCAPE) {
+                    crate::stop_now(&state);
+                    emit(&app, json!({"kind": "note", "message": "Stopped: Escape pressed twice.", "tone": "info"}));
+                    return;
+                }
+                last_press = Some(now);
+            }
+            was_down = down;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    });
+}
+
 /// Runs one task to the end. `source` is "local" or "remote".
 pub async fn run(app: AppHandle, task: String, source: &'static str) {
     let state = app.state::<AppState>();
@@ -331,6 +516,7 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
     state.stop.store(false, Ordering::SeqCst);
     crate::hush(&state);
     emit(&app, json!({"kind": "start", "task": task, "source": source}));
+    watch_escape(&app);
     let started = std::time::Instant::now();
     let result = run_inner(&app, &task, source).await;
     let seconds = (started.elapsed().as_secs_f64() * 10.0).round() / 10.0;
@@ -400,6 +586,34 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         }
     }
 
+    // The same request in the same place as one that worked before is done
+    // again from its recipe, with no model call.
+    let place = front.as_ref().map(|(app, _, url)| replay::place(app, url)).unwrap_or_default();
+    let recipes = replay::file(&state.cfg_path);
+    let mut replayed = String::new();
+    if cfg.replay && cfg.background && !cfg.dry_run && !place.is_empty() {
+        if let Some(recipe) = replay::find(&recipes, task, &place) {
+            emit(app, json!({"kind": "note", "message": "Doing it the way that worked last time.", "tone": "info"}));
+            match replay_recipe(app, &cfg, &recipe).await {
+                Ok(()) => {
+                    replay::used(&recipes, task, &place);
+                    return Ok("Done, the same way as last time.".into());
+                }
+                Err((done, why)) => {
+                    if stopped() {
+                        return Ok("Stopped.".into());
+                    }
+                    // The screen is not what the recipe expects any more.
+                    replay::forget(&recipes, task, &place);
+                    replayed = format!("(the first {done} steps were already done from a saved recipe; then {why}. Look at the screen and finish the task)");
+                }
+            }
+        }
+    }
+    // The steps of this request, kept if it works and none of them depended on
+    // where something was drawn.
+    let mut recipe: Option<Vec<replay::Step>> = (cfg.replay && cfg.background && !cfg.dry_run && !place.is_empty() && replayed.is_empty()).then(Vec::new);
+
     let provider = providers::resolve(&cfg, &cfg.provider)?;
     // People talk in follow-ups ("now click the third one"). What they asked
     // in the last few minutes tells the model what "the third one" is about.
@@ -421,6 +635,9 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     };
     let grid = uses_grid(&provider);
     let mut history: Vec<String> = Vec::new();
+    if !replayed.is_empty() {
+        history.push(replayed);
+    }
     // What the screen looked like before the last action, and how often the
     // same action has now failed to change it.
     let mut before: Option<(Vec<u8>, String)> = None;
@@ -428,7 +645,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     let mut n = 0;
     let capture = || async { tokio::task::spawn_blocking(|| screen::capture(1280, 60)).await.map_err(|e| e.to_string())? };
 
-    for _turn in 1..=cfg.max_steps {
+    'turn: for _turn in 1..=cfg.max_steps {
         if stopped() {
             return Ok("Stopped.".into());
         }
@@ -481,36 +698,91 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let system = system_prompt(shot.w, shot.h, grid, source == "ambient", cfg.memory && cfg.memory_learn);
         // Turn grid answers into the same units as pixel answers.
         let map = if grid { screen::Map { sx: shot.map.sx * shot.w as f64 / 1000.0, sy: shot.map.sy * shot.h as f64 / 1000.0, ..shot.map } } else { shot.map };
-        let reply = tokio::select! {
-            r = providers::chat(&state.http, &provider, &system, &user, Some(&b64)) => r?,
-            _ = state.stop_signal.notified() => return Ok("Stopped.".into()),
-        };
-        let think_ms = think.elapsed().as_millis() as u64;
-        // For development: NANODIVE_TRACE=<folder> keeps what the model saw and said.
-        if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
-            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-            let _ = std::fs::write(format!("{dir}/{stamp}.jpg"), &shot.jpeg);
-            let _ = std::fs::write(format!("{dir}/{stamp}.txt"), format!("{think_ms} ms\n--- asked ---\n{user}\n--- answered ---\n{reply}\n"));
-        }
-        if stopped() {
-            return Ok("Stopped.".into());
-        }
 
-        let mut actions = match parse_actions(&reply) {
-            Ok(list) => list,
-            Err(e) => {
-                history.push(format!("(your reply was not valid: {e}. Reply with one JSON object.)"));
-                continue;
-            }
+        // The reply is read while it is written: each finished action in a
+        // list arrives here and runs while the model writes the next one.
+        let (found_tx, mut found) = tokio::sync::mpsc::unbounded_channel::<Action>();
+        let mut writer = {
+            let (http, provider, user, b64) = (state.http.clone(), provider.clone(), user.clone(), b64.clone());
+            tokio::spawn(async move {
+                let mut unfolding = Unfolding::default();
+                let reply = providers::chat_stream(&http, &provider, &system, &user, Some(&b64), |so_far| {
+                    for a in unfolding.feed(so_far) {
+                        let _ = found_tx.send(a);
+                    }
+                })
+                .await;
+                reply.map(|text| (text, unfolding.started()))
+            })
         };
-        for a in actions.iter_mut() {
-            if let Some(element) = a.id.and_then(|id| tree.as_ref()?.get(id)) {
-                a.target = element.label.clone();
+        // However this turn ends, a reply still being written is dropped.
+        struct Abandon(tokio::task::AbortHandle);
+        impl Drop for Abandon {
+            fn drop(&mut self) {
+                self.0.abort();
             }
         }
-        let batch = actions.len();
+        let _abandon = Abandon(writer.abort_handle());
+        let mut writing = true;
+        let mut queue: std::collections::VecDeque<Action> = Default::default();
+        // Actions taken from the reply before it was finished.
+        let mut streamed = false;
+        let mut think_ms = 0u64;
+        let mut batch = 0usize;
+        let mut i = 0usize;
         let mut last_label = String::new();
-        for (i, action) in actions.iter().enumerate() {
+        loop {
+            let mut action = if let Some(a) = queue.pop_front() {
+                a
+            } else if writing {
+                tokio::select! {
+                    biased;
+                    Some(a) = found.recv() => {
+                        streamed = true;
+                        a
+                    }
+                    finished = &mut writer => {
+                        writing = false;
+                        let (reply, started) = finished.map_err(|e| e.to_string())??;
+                        // For development: NANODIVE_TRACE=<folder> keeps what the model saw and said.
+                        if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
+                            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                            let _ = std::fs::write(format!("{dir}/{stamp}.jpg"), &shot.jpeg);
+                            let _ = std::fs::write(format!("{dir}/{stamp}.txt"), format!("{} ms\n--- asked ---\n{user}\n--- answered ---\n{reply}\n", think.elapsed().as_millis()));
+                        }
+                        while let Ok(a) = found.try_recv() {
+                            queue.push_back(a);
+                        }
+                        if !started {
+                            match parse_actions(&reply) {
+                                Ok(list) => {
+                                    batch = list.len();
+                                    queue.extend(list);
+                                }
+                                Err(e) => {
+                                    history.push(format!("(your reply was not valid: {e}. Reply with one JSON object.)"));
+                                    continue 'turn;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    _ = state.stop_signal.notified() => return Ok("Stopped.".into()),
+                }
+            } else {
+                break;
+            };
+            if think_ms == 0 {
+                think_ms = think.elapsed().as_millis() as u64;
+            }
+            if stopped() {
+                return Ok("Stopped.".into());
+            }
+            if let Some(element) = action.id.and_then(|id| tree.as_ref()?.get(id)) {
+                action.target = element.label.clone();
+                action.target_kind = element.kind.to_string();
+            }
+            let action = &action;
             if action.action == "ignore" {
                 return Ok(IGNORED.into());
             }
@@ -532,12 +804,21 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                         break;
                     }
                 }
+                if action.action == "done" {
+                    if let Some(steps) = recipe.take().filter(|r| !r.is_empty()) {
+                        replay::record(&recipes, task, &place, steps);
+                    }
+                }
                 let say = if action.say.is_empty() { action.thought.clone() } else { action.say.clone() };
                 return Ok(if say.is_empty() { "Done.".into() } else { say });
             }
+            if i > 0 {
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
             n += 1;
             // The time spent looking and thinking belongs to the first action of the reply.
-            let timing = if i == 0 { json!({"look": look_ms, "think": think_ms, "batch": batch}) } else { Value::Null };
+            let timing = if i == 0 { json!({"look": look_ms, "think": think_ms, "batch": batch, "streamed": streamed}) } else { Value::Null };
+            i += 1;
             emit(app, json!({"kind": "step", "n": n, "label": action.label(), "thought": action.thought, "ms": timing}));
             if cfg.dry_run {
                 return Ok(format!("Dry run: would {}.", action.label().to_lowercase()));
@@ -551,13 +832,17 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                 if decision(&state, None).await != Some(true) {
                     return Ok("Stopped.".into());
                 }
+                recipe = None;
                 // The screen may be different now, so look again instead of acting on an old picture.
                 history.push(format!("{n}. (the user paused before \"{}\" and has now continued; look at the screen again)", action.label()));
                 break;
             }
-            // A few seconds to cancel anything that cannot be taken back.
+            // A few seconds to cancel anything that cannot be taken back. In a
+            // list, the thought covers all of the actions, so it is not held against one.
             if cfg.confirm_risky {
-                if let Some(risk) = risk_in(action, batch == 1) {
+                if let Some(risk) = risk_in(action, !streamed && batch == 1) {
+                    // Nothing that sends, deletes, pays or types a secret is done again without the model.
+                    recipe = None;
                     emit(app, json!({"kind": "confirm", "risk": risk, "label": action.label(), "thought": action.thought, "seconds": CONFIRM_SECONDS}));
                     if decision(&state, Some(Duration::from_secs(CONFIRM_SECONDS))).await == Some(false) {
                         return Ok(format!("Cancelled before \"{}\". Nothing was done for that step.", action.label()));
@@ -567,6 +852,10 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
             let failed = match execute(app, action, Some(map), tree.as_ref()).await {
                 Ok(()) => {
                     history.push(format!("{n}. {} -> ok", action.label()));
+                    recipe = recipe.take().and_then(|mut steps| {
+                        steps.push(to_step(action)?);
+                        Some(steps)
+                    });
                     false
                 }
                 Err(e) => {
@@ -581,10 +870,8 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
             }
             // The rest of the list assumed this one worked.
             if failed {
+                recipe = None;
                 break;
-            }
-            if i + 1 < batch {
-                tokio::time::sleep(Duration::from_millis(120)).await;
             }
         }
         if !last_label.is_empty() {
@@ -598,6 +885,77 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sends one real request to the model in the user's settings and
+    /// reports when the first action could start, against the whole reply.
+    /// NANODIVE_SHOT=screen.jpg NANODIVE_TASK="..." cargo test --release streamed_reply -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn streamed_reply() {
+        let home = std::env::var("HOME").unwrap();
+        let cfg: crate::config::Config = serde_json::from_str(&std::fs::read_to_string(format!("{home}/Library/Application Support/app.nanodive.desktop/config.json")).unwrap()).unwrap();
+        let provider = providers::resolve(&cfg, &cfg.provider).unwrap();
+        let jpeg = std::fs::read(std::env::var("NANODIVE_SHOT").unwrap()).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+        let task = std::env::var("NANODIVE_TASK").unwrap();
+        let system = system_prompt(1280, 800, uses_grid(&provider), false, false);
+        let user = format!("Task: {task}\n\nActions so far:\nnone yet\n\nWhat is next?");
+        let http = reqwest::Client::new();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for round in 1..=3 {
+            let start = std::time::Instant::now();
+            let mut u = Unfolding::default();
+            let mut firsts: Vec<(u128, String)> = Vec::new();
+            let reply = rt.block_on(providers::chat_stream(&http, &provider, &system, &user, Some(&b64), |so_far| {
+                for a in u.feed(so_far) {
+                    firsts.push((start.elapsed().as_millis(), a.label()));
+                }
+            }));
+            let total = start.elapsed().as_millis();
+            let reply = reply.unwrap();
+            println!("round {round} ({}): whole reply at {total} ms, {} chars", provider.model, reply.len());
+            for (ms, label) in &firsts {
+                println!("   ready at {ms} ms: {label}");
+            }
+            if firsts.is_empty() {
+                println!("   one action, read at the end: {}", reply.chars().take(160).collect::<String>());
+            }
+        }
+    }
+
+    #[test]
+    fn actions_come_out_as_they_are_finished() {
+        let reply = r#"{"thought":"Fill in the \"name\" {field}.","actions":[{"action":"click","x":10,"y":20},{"action":"type","text":"a } b"},{"action":"done","say":"ok"}]}"#;
+        let mut u = Unfolding::default();
+        let mut seen = Vec::new();
+        // The reply arrives a few characters at a time.
+        for end in (1..=reply.len()).filter(|e| reply.is_char_boundary(*e)) {
+            for a in u.feed(&reply[..end]) {
+                seen.push((end, a));
+            }
+        }
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].1.action, "click");
+        assert_eq!(seen[0].1.thought, "Fill in the \"name\" {field}.");
+        // The first action was ready long before the reply ended.
+        assert!(seen[0].0 < reply.len() / 2 + 20, "first action at {}", seen[0].0);
+        assert_eq!(seen[1].1.text, "a } b");
+        assert_eq!(seen[2].1.action, "done");
+    }
+
+    #[test]
+    fn a_single_action_waits_for_the_whole_reply() {
+        let mut u = Unfolding::default();
+        assert!(u.feed(r#"{"thought":"x","action":"click","x":1,"y":2}"#).is_empty());
+        assert!(!u.started());
+    }
+
+    #[test]
+    fn no_more_than_the_batch_limit() {
+        let one = r#"{"action":"wait"},"#;
+        let reply = format!("{{\"actions\":[{}{{\"action\":\"done\"}}]}}", one.repeat(9));
+        assert_eq!(Unfolding::default().feed(&reply).len(), MAX_BATCH);
+    }
 
     #[test]
     fn parses_plain_and_fenced_json() {

@@ -165,6 +165,9 @@
         <label class="switch"><input type="checkbox" id="mem-on"><span></span></label></div>
       <div class="rowline"><div class="grow"><div class="title">Let Nanodive add to its memory</div><div class="sub">When you tell it something worth keeping ("I always fly from Casablanca"), it writes a line in the memory note.</div></div>
         <label class="switch"><input type="checkbox" id="mem-learn"><span></span></label></div>
+      <div class="rowline"><div class="grow"><div class="title">Repeat what worked</div><div class="sub">When a request works, Nanodive keeps its steps. Ask for exactly the same thing in the same place and it does it again at once, without asking the model. Steps that click by position, send, delete or pay are never kept. <span id="replay-count"></span></div></div>
+        <button class="btn" id="replay-clear">Forget them</button>
+        <label class="switch"><input type="checkbox" id="replay-on"><span></span></label></div>
       <div class="rowline"><div class="grow"><div class="title">Files</div><div class="sub" id="mem-folder"></div></div><button class="btn" id="mem-open">Open the folder</button></div>
     </div>
     <div id="mem-notes"></div>

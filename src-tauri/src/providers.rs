@@ -66,6 +66,7 @@ pub fn find(id: &str) -> Option<&'static Spec> {
 }
 
 /// A provider with its saved settings merged over the defaults.
+#[derive(Clone)]
 pub struct Resolved {
     pub spec: &'static Spec,
     pub base: String,
@@ -160,19 +161,105 @@ pub async fn chat(http: &Client, r: &Resolved, system: &str, user: &str, jpeg_b6
     }
 }
 
-/// Sends a request and reads the whole answer.
-trait AwaitSend {
-    async fn await_send(self, r: &Resolved) -> Result<(reqwest::StatusCode, String), String>;
-}
-impl AwaitSend for reqwest::RequestBuilder {
-    async fn await_send(self, r: &Resolved) -> Result<(reqwest::StatusCode, String), String> {
-        let res = self.send().await.map_err(|e| connect_error(r, e))?;
-        let status = res.status();
-        Ok((status, res.text().await.map_err(|e| e.to_string())?))
+/// Like `chat`, but `on_text` sees the reply grow as the model writes it, so
+/// actions can start before the reply is finished. Returns the whole reply.
+/// Providers that cannot stream answer in one piece, which works the same.
+pub async fn chat_stream(
+    http: &Client,
+    r: &Resolved,
+    system: &str,
+    user: &str,
+    jpeg_b64: Option<&str>,
+    mut on_text: impl FnMut(&str) + Send,
+) -> Result<String, String> {
+    if r.spec.kind == "cli" || r.model.is_empty() {
+        let text = chat(http, r, system, user, jpeg_b64).await?;
+        on_text(&text);
+        return Ok(text);
     }
+    let anthropic = r.spec.kind == "anthropic";
+    let mut body = if anthropic { anthropic_body(r, system, user, jpeg_b64) } else { openai_body(r, system, user, jpeg_b64) };
+    body["stream"] = json!(true);
+    let hint_key = format!("{}|{}", r.spec.id, r.model);
+    let send = |body: &Value| {
+        if anthropic {
+            anthropic_headers(http.post(format!("{}/messages", r.base)), &r.key).json(body)
+        } else {
+            let req = http.post(format!("{}/chat/completions", r.base)).json(body);
+            if r.key.is_empty() { req } else { req.bearer_auth(&r.key) }
+        }
+    };
+    let mut res = send(&body).send().await.map_err(|e| connect_error(r, e))?;
+    if res.status().as_u16() == 400 {
+        let text = res.text().await.unwrap_or_default();
+        // The low-effort hint, or streaming itself, is not known to this model.
+        if text.contains("stream") {
+            let text = chat(http, r, system, user, jpeg_b64).await?;
+            on_text(&text);
+            return Ok(text);
+        }
+        if anthropic {
+            body.as_object_mut().unwrap().remove("output_config");
+        } else {
+            NO_HINT.lock().unwrap().push(hint_key);
+            let map = body.as_object_mut().unwrap();
+            map.remove("reasoning");
+            map.remove("reasoning_effort");
+        }
+        res = send(&body).send().await.map_err(|e| connect_error(r, e))?;
+    }
+    let status = res.status();
+    if !status.is_success() {
+        let text = res.text().await.unwrap_or_default();
+        return Err(api_error(status, &text));
+    }
+    // Server-sent events: lines of "data: {json}", cut anywhere by the network.
+    let mut pending = String::new();
+    let mut reply = String::new();
+    let mut refused = false;
+    while let Some(chunk) = res.chunk().await.map_err(|e| connect_error(r, e))? {
+        pending.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(end) = pending.find('\n') {
+            let line: String = pending.drain(..=end).collect();
+            let Some(data) = line.trim().strip_prefix("data:") else { continue };
+            let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
+            let piece = if anthropic {
+                if v["delta"]["stop_reason"] == "refusal" {
+                    refused = true;
+                }
+                if v["type"] == "error" {
+                    return Err(format!("{}: {}", r.spec.name, v["error"]["message"].as_str().unwrap_or("error")));
+                }
+                v["delta"]["text"].as_str().unwrap_or_default().to_string()
+            } else {
+                if let Some(e) = v.get("error") {
+                    return Err(format!("{}: {}", r.spec.name, e["message"].as_str().unwrap_or("error")));
+                }
+                match &v["choices"][0]["delta"]["content"] {
+                    Value::String(s) => s.clone(),
+                    Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect(),
+                    _ => String::new(),
+                }
+            };
+            if !piece.is_empty() {
+                reply.push_str(&piece);
+                on_text(&reply);
+            }
+        }
+    }
+    if refused {
+        return Err("The model declined this request.".into());
+    }
+    if reply.trim().is_empty() {
+        return Err(format!("{} returned an empty reply.", r.spec.name));
+    }
+    Ok(reply)
 }
 
-async fn chat_openai(http: &Client, r: &Resolved, system: &str, user: &str, jpeg_b64: Option<&str>) -> Result<String, String> {
+/// Models that refused the low-effort hint, by provider and model.
+static NO_HINT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn openai_body(r: &Resolved, system: &str, user: &str, jpeg_b64: Option<&str>) -> Value {
     let user_content = match jpeg_b64 {
         Some(b) => json!([
             {"type": "text", "text": user},
@@ -191,16 +278,51 @@ async fn chat_openai(http: &Client, r: &Resolved, system: &str, user: &str, jpeg
     // what makes a step slow. Ask for the least the model offers. Providers
     // that do not know the setting refuse it, so it is dropped for that model
     // from then on.
-    static NO_HINT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let hint_key = format!("{}|{}", r.spec.id, r.model);
-    let hinted = !r.spec.local && !NO_HINT.lock().unwrap().contains(&hint_key);
-    if hinted {
+    if !r.spec.local && !NO_HINT.lock().unwrap().contains(&hint_key) {
         if r.spec.id == "openrouter" {
             body["reasoning"] = json!({"effort": "low"});
         } else {
             body["reasoning_effort"] = json!("low");
         }
     }
+    body
+}
+
+fn anthropic_body(r: &Resolved, system: &str, user: &str, jpeg_b64: Option<&str>) -> Value {
+    let mut content = Vec::new();
+    if let Some(b) = jpeg_b64 {
+        content.push(json!({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b}}));
+    }
+    content.push(json!({"type": "text", "text": user}));
+    // Thinking is on by default on current models and shares max_tokens with the
+    // reply, so leave room. Low effort keeps each step quick; models that do not
+    // know the field reject it, and the request is then sent again without it.
+    json!({
+        "model": r.model,
+        "max_tokens": 8000,
+        "system": system,
+        "messages": [{"role": "user", "content": content}],
+        "output_config": {"effort": "low"}
+    })
+}
+
+/// Sends a request and reads the whole answer.
+trait AwaitSend {
+    async fn await_send(self, r: &Resolved) -> Result<(reqwest::StatusCode, String), String>;
+}
+impl AwaitSend for reqwest::RequestBuilder {
+    async fn await_send(self, r: &Resolved) -> Result<(reqwest::StatusCode, String), String> {
+        let res = self.send().await.map_err(|e| connect_error(r, e))?;
+        let status = res.status();
+        Ok((status, res.text().await.map_err(|e| e.to_string())?))
+    }
+}
+
+async fn chat_openai(http: &Client, r: &Resolved, system: &str, user: &str, jpeg_b64: Option<&str>) -> Result<String, String> {
+    let mut body = openai_body(r, system, user, jpeg_b64);
+    let hint_key = format!("{}|{}", r.spec.id, r.model);
+    let hinted = body.get("reasoning").is_some() || body.get("reasoning_effort").is_some();
     let send = |body: &Value| {
         let req = http.post(format!("{}/chat/completions", r.base)).json(body);
         if r.key.is_empty() { req } else { req.bearer_auth(&r.key) }
@@ -232,21 +354,7 @@ async fn chat_openai(http: &Client, r: &Resolved, system: &str, user: &str, jpeg
 }
 
 async fn chat_anthropic(http: &Client, r: &Resolved, system: &str, user: &str, jpeg_b64: Option<&str>) -> Result<String, String> {
-    let mut content = Vec::new();
-    if let Some(b) = jpeg_b64 {
-        content.push(json!({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b}}));
-    }
-    content.push(json!({"type": "text", "text": user}));
-    // Thinking is on by default on current models and shares max_tokens with the
-    // reply, so leave room. Low effort keeps each step quick; models that do not
-    // know the field reject it, and the request is then sent again without it.
-    let mut body = json!({
-        "model": r.model,
-        "max_tokens": 8000,
-        "system": system,
-        "messages": [{"role": "user", "content": content}],
-        "output_config": {"effort": "low"}
-    });
+    let mut body = anthropic_body(r, system, user, jpeg_b64);
     let mut retried = false;
     loop {
         let res = anthropic_headers(http.post(format!("{}/messages", r.base)), &r.key)

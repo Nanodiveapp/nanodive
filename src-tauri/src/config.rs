@@ -204,6 +204,8 @@ pub struct Config {
     pub memory: bool,
     /// Let Nanodive add lasting facts to memory.md by itself.
     pub memory_learn: bool,
+    /// Keep requests that worked and do them again the same way, with no model call.
+    pub replay: bool,
     /// Let screenshots and recordings include the bar (for demos). Off by
     /// default so the model and remote viewers see the screen without it.
     pub show_in_capture: bool,
@@ -228,6 +230,7 @@ impl Default for Config {
             auto_update_check: true,
             memory: true,
             memory_learn: true,
+            replay: true,
             background: cfg!(target_os = "macos"),
             show_in_capture: false,
             hotkeys: Hotkeys::default(),

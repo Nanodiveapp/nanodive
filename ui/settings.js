@@ -294,6 +294,8 @@ let memoryTimers = {};
 async function renderMemory() {
   $("mem-on").checked = S.config.memory;
   $("mem-learn").checked = S.config.memory_learn;
+  $("replay-on").checked = S.config.replay;
+  showReplayCount();
   const data = await invoke("memory_get");
   $("mem-folder").textContent = data.folder;
   $("mem-notes").replaceChildren(...data.notes.map((note) => {
@@ -319,6 +321,13 @@ async function renderMemory() {
 }
 $("mem-on").addEventListener("change", (e) => { S.config.memory = e.target.checked; save(); });
 $("mem-learn").addEventListener("change", (e) => { S.config.memory_learn = e.target.checked; save(); });
+$("replay-on").addEventListener("change", (e) => { S.config.replay = e.target.checked; save(); });
+async function showReplayCount() {
+  const n = await invoke("replay_count");
+  $("replay-count").textContent = n === 1 ? "1 kept." : `${n} kept.`;
+  $("replay-clear").disabled = n === 0;
+}
+$("replay-clear").addEventListener("click", async () => { await invoke("replay_clear"); showReplayCount(); });
 $("mem-open").addEventListener("click", () => invoke("memory_open").catch((e) => toast(String(e))));
 
 async function renderVoice() {

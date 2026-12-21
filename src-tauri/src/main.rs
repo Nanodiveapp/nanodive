@@ -12,6 +12,7 @@ mod models;
 mod providers;
 mod quick;
 mod remote;
+mod replay;
 mod screen;
 mod stt;
 mod vad;
@@ -350,6 +351,17 @@ fn memory_set(state: State<AppState>, id: String, text: String) -> Result<(), St
 }
 
 /// Opens the memory folder in the file manager.
+/// How many requests are kept to be done again without the model.
+#[tauri::command]
+fn replay_count(state: State<AppState>) -> usize {
+    replay::count(&replay::file(&state.cfg_path))
+}
+
+#[tauri::command]
+fn replay_clear(state: State<AppState>) {
+    replay::clear(&replay::file(&state.cfg_path));
+}
+
 #[tauri::command]
 fn memory_open(state: State<AppState>) -> Result<(), String> {
     let dir = memory::folder(&state.cfg_path);
@@ -383,7 +395,12 @@ fn decide(state: State<AppState>, go: bool) {
 
 #[tauri::command]
 fn stop_task(state: State<AppState>) {
-    hush(&state);
+    stop_now(&state);
+}
+
+/// Stops the running task and any answer being read aloud.
+pub fn stop_now(state: &AppState) {
+    hush(state);
     state.stop.store(true, Ordering::SeqCst);
     state.stop_signal.notify_waiters();
 }
@@ -1212,6 +1229,8 @@ fn main() {
             memory_set,
             memory_open,
             cancel_listening,
+            replay_count,
+            replay_clear,
             forget_listening,
             pair_start,
             pair_cancel,

@@ -85,7 +85,49 @@ pub fn parse_combo(combo: &str) -> Result<Vec<Key>, String> {
     }
 }
 
+/// When Nanodive itself last pressed Escape, in milliseconds since the Unix epoch.
+static OWN_ESCAPE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Whether the person is holding the Escape key down right now. Nanodive's
+/// own presses of Escape do not count.
+pub fn escape_down() -> bool {
+    if now_ms().saturating_sub(OWN_ESCAPE.load(std::sync::atomic::Ordering::Relaxed)) < 400 {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+        }
+        // 0: every keyboard of this login session. 53: Escape.
+        unsafe { CGEventSourceKeyState(0, 53) }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetAsyncKeyState(key: i32) -> i16;
+        }
+        // 0x1B: Escape. The high bit means "down now".
+        unsafe { (GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0 }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
 pub fn perform(act: &Act) -> Result<(), String> {
+    if let Act::Keys(combo) = act {
+        if combo.to_lowercase().contains("esc") {
+            OWN_ESCAPE.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let mut e = enigo()?;
     let err = |x: enigo::InputError| x.to_string();
     let go = |e: &mut Enigo, at: &Option<(i32, i32)>| -> Result<(), String> {
