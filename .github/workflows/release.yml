@@ -12,7 +12,9 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, args: "--target aarch64-apple-darwin" }
-          - { os: macos-latest, args: "--target x86_64-apple-darwin" }
+          # On GitHub's Intel Macs: a separate pool from the Apple-chip ones, which
+          # can be so busy that a job is dropped before it starts.
+          - { os: macos-15-intel, args: "--target x86_64-apple-darwin" }
           # 24.04: the screen-capture crate needs PipeWire 1.0 headers; 22.04 has 0.3.
           - { os: ubuntu-24.04, args: "" }
           - { os: windows-latest, args: "" }
