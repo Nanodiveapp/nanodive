@@ -141,8 +141,10 @@ pub struct UiCfg {
     pub pointer_size: f64,
     /// List every step under the bar instead of one quiet status line.
     pub show_steps: bool,
-    /// Read the final answer aloud with the system voice.
+    /// Read the final answer aloud.
     pub speak: bool,
+    /// The voice for that: "system", or "kokoro" for the natural English voice.
+    pub voice: String,
 }
 
 impl Default for UiCfg {
@@ -158,6 +160,7 @@ impl Default for UiCfg {
             pointer_size: 40.0,
             show_steps: false,
             speak: false,
+            voice: "system".into(),
         }
     }
 }

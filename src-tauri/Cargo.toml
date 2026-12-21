@@ -31,15 +31,20 @@ enigo = "0.3"
 cpal = "0.15"
 getrandom = "0.2"
 whisper-rs = { version = "0.14", optional = true }
+# Parakeet speech recognition and the Kokoro voice, through sherpa-onnx
+# (prebuilt, linked in statically).
+sherpa-onnx = { version = "2.0.4", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"
 core-foundation = "0.10"
 
 [features]
-default = ["local-stt"]
+default = ["local-stt", "fast-voice"]
 # Local Whisper speech-to-text (builds whisper.cpp, needs cmake + a C++ compiler).
 local-stt = ["dep:whisper-rs"]
+# Parakeet v3 speech recognition and the Kokoro voice.
+fast-voice = ["dep:sherpa-onnx"]
 
 # Image scaling and Whisper are far too slow unoptimized, so dev builds optimize too.
 [profile.dev]

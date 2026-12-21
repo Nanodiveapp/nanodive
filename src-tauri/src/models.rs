@@ -16,6 +16,45 @@ pub const WHISPER: &[(&str, &str, u64)] = &[
     ("large-v3-turbo-q5_0", "Large v3 Turbo: best accuracy, all languages", 547),
 ];
 
+/// Models made of several files, downloaded into a folder of their own.
+pub struct Pack {
+    pub id: &'static str,
+    /// The Hugging Face repository that holds the files.
+    pub repo: &'static str,
+    pub files: &'static [&'static str],
+    pub size_mb: u64,
+}
+
+pub const PARAKEET: Pack = Pack {
+    id: "parakeet-v3",
+    repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+    files: &["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+    size_mb: 672,
+};
+
+pub const KOKORO: Pack = Pack {
+    id: "kokoro",
+    repo: "csukuangfj/kokoro-int8-multi-lang-v1_0",
+    files: &["model.int8.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt"],
+    size_mb: 149,
+};
+
+pub fn pack(id: &str) -> Option<&'static Pack> {
+    [&PARAKEET, &KOKORO].into_iter().find(|p| p.id == id)
+}
+
+pub fn pack_dir(dir: &Path, id: &str) -> PathBuf {
+    dir.join(id)
+}
+
+/// Whether a speech model or voice is on this computer, whole.
+pub fn installed(dir: &Path, id: &str) -> bool {
+    match pack(id) {
+        Some(p) => p.files.iter().all(|f| pack_dir(dir, id).join(f).exists()),
+        None => whisper_path(dir, id).exists(),
+    }
+}
+
 static BUSY: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 #[derive(Serialize)]
@@ -30,15 +69,24 @@ pub fn whisper_path(dir: &Path, id: &str) -> PathBuf {
     dir.join(format!("ggml-{id}.bin"))
 }
 
+/// The speech models offered: Whisper, and Parakeet where this build has it.
+fn speech_models() -> Vec<(&'static str, &'static str, u64)> {
+    let mut list = WHISPER.to_vec();
+    if cfg!(feature = "fast-voice") {
+        list.push((PARAKEET.id, "Parakeet v3: fast on any computer, 25 European languages (not Arabic, Chinese or Japanese)", PARAKEET.size_mb));
+    }
+    list
+}
+
 pub fn whisper_list(dir: &Path) -> Vec<WhisperModel> {
-    WHISPER
-        .iter()
-        .map(|&(id, label, size_mb)| WhisperModel { id, label, size_mb, installed: whisper_path(dir, id).exists() })
+    speech_models()
+        .into_iter()
+        .map(|(id, label, size_mb)| WhisperModel { id, label, size_mb, installed: installed(dir, id) })
         .collect()
 }
 
 fn known(id: &str) -> Result<&'static str, String> {
-    WHISPER.iter().find(|m| m.0 == id).map(|m| m.0).ok_or_else(|| "Unknown model.".to_string())
+    speech_models().into_iter().find(|m| m.0 == id).map(|m| m.0).ok_or_else(|| "Unknown model.".to_string())
 }
 
 fn progress(app: &AppHandle, kind: &str, id: &str, done: u64, total: u64, status: &str) {
@@ -66,8 +114,76 @@ impl Drop for Claim {
     }
 }
 
+/// Downloads every file of a pack into its folder, reporting progress as one download.
+pub async fn download_pack(app: &AppHandle, http: &reqwest::Client, dir: &Path, pack: &Pack, kind: &str) -> Result<(), String> {
+    let _claim = Claim::take(format!("{kind}:{}", pack.id))?;
+    let folder = pack_dir(dir, pack.id);
+    tokio::fs::create_dir_all(&folder).await.map_err(|e| e.to_string())?;
+    let total = pack.size_mb * 1_000_000;
+    let (mut done, mut last) = (0u64, 0u64);
+    progress(app, kind, pack.id, 0, total, "downloading");
+    for name in pack.files {
+        let target = folder.join(name);
+        if target.exists() {
+            done += tokio::fs::metadata(&target).await.map(|m| m.len()).unwrap_or(0);
+            continue;
+        }
+        let url = format!("https://huggingface.co/{}/resolve/main/{name}", pack.repo);
+        let res = http
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(60 * 60))
+            .send()
+            .await
+            .map_err(|e| format!("Download failed: {e}"))?;
+        if !res.status().is_success() {
+            return Err(format!("Download failed ({name}): {}", res.status()));
+        }
+        let expected = res.content_length().unwrap_or(0);
+        let part = folder.join(format!("{name}.part"));
+        let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
+        let mut stream = res.bytes_stream();
+        let mut got = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&part).await;
+                    return Err(format!("Download interrupted: {e}"));
+                }
+            };
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            got += chunk.len() as u64;
+            done += chunk.len() as u64;
+            if done - last > 512 * 1024 {
+                last = done;
+                progress(app, kind, pack.id, done.min(total), total, "downloading");
+            }
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        drop(file);
+        if expected > 0 && got != expected {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err("Download was incomplete. Try again.".into());
+        }
+        tokio::fs::rename(&part, &target).await.map_err(|e| e.to_string())?;
+    }
+    progress(app, kind, pack.id, total, total, "done");
+    Ok(())
+}
+
+pub fn delete_pack(dir: &Path, id: &str) -> Result<(), String> {
+    let folder = pack_dir(dir, id);
+    if folder.exists() {
+        std::fs::remove_dir_all(folder).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub async fn download_whisper(app: &AppHandle, http: &reqwest::Client, dir: &Path, id: &str) -> Result<(), String> {
     let id = known(id)?;
+    if let Some(p) = pack(id) {
+        return download_pack(app, http, dir, p, "whisper").await;
+    }
     let _claim = Claim::take(format!("whisper:{id}"))?;
     tokio::fs::create_dir_all(dir).await.map_err(|e| e.to_string())?;
     let url = format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-{id}.bin");
@@ -113,6 +229,9 @@ pub async fn download_whisper(app: &AppHandle, http: &reqwest::Client, dir: &Pat
 }
 
 pub fn delete_whisper(dir: &Path, id: &str) -> Result<(), String> {
+    if pack(id).is_some() {
+        return delete_pack(dir, id);
+    }
     let path = whisper_path(dir, known(id)?);
     if path.exists() {
         std::fs::remove_file(path).map_err(|e| e.to_string())?;

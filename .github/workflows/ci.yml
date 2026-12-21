@@ -13,3 +13,28 @@ jobs:
       - name: Test
         working-directory: src-tauri
         run: cargo test --no-default-features
+
+  # The full app, with Whisper and sherpa-onnx, on each system: catches a
+  # native library that will not build or link before a release does.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux dependencies
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libxdo-dev libpipewire-0.3-dev libxcb1-dev libxrandr-dev libdbus-1-dev libwayland-dev libegl-dev libgbm-dev cmake clang
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: Build and test with every feature
+        working-directory: src-tauri
+        env:
+          CFLAGS: ${{ startsWith(matrix.os, 'macos') && '-UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64' || '' }}
+          CXXFLAGS: ${{ startsWith(matrix.os, 'macos') && '-UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64' || '' }}
+        run: cargo test --release

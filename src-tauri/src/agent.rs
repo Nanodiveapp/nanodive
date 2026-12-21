@@ -538,7 +538,7 @@ pub async fn run(app: AppHandle, task: String, source: &'static str) {
         Ok(message) if message == IGNORED => emit(&app, json!({"kind": "ignored"})),
         Ok(message) => {
             if state.cfg.lock().unwrap().ui.speak {
-                crate::speak(&state, &message);
+                crate::speak(&app, &message);
             }
             // Once, after a few successful requests, mention that the phone can do this too.
             let tip = {

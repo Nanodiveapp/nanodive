@@ -155,6 +155,42 @@ pub fn too_slow_for_live() -> bool {
     LAST_MS.load(std::sync::atomic::Ordering::Relaxed) > LIVE_LIMIT_MS
 }
 
+/// Reads speech with Parakeet v3. The model is loaded once and kept.
+#[cfg(feature = "fast-voice")]
+fn parakeet_read(folder: &std::path::Path, samples: &[f32]) -> Result<String, String> {
+    use sherpa_onnx::{OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
+    struct Loaded(std::path::PathBuf, OfflineRecognizer);
+    // SAFETY: the recognizer is only used under the READING lock, one reading at a time.
+    unsafe impl Send for Loaded {}
+    static LOADED: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
+    let mut slot = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_none_or(|l| l.0 != folder) {
+        let file = |name: &str| Some(folder.join(name).to_string_lossy().to_string());
+        let config = OfflineRecognizerConfig {
+            model_config: OfflineModelConfig {
+                transducer: OfflineTransducerModelConfig { encoder: file("encoder.int8.onnx"), decoder: file("decoder.int8.onnx"), joiner: file("joiner.int8.onnx") },
+                tokens: file("tokens.txt"),
+                model_type: Some("nemo_transducer".into()),
+                num_threads: speech_threads(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let recognizer = OfflineRecognizer::create(&config).ok_or("Couldn't load the Parakeet model. Remove it and download it again in Settings, under Voice.")?;
+        *slot = Some(Loaded(folder.to_path_buf(), recognizer));
+    }
+    let recognizer = &slot.as_ref().unwrap().1;
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(audio::RATE as i32, samples);
+    recognizer.decode(&stream);
+    Ok(stream.get_result().map(|r| r.text).unwrap_or_default())
+}
+
+#[cfg(not(feature = "fast-voice"))]
+fn parakeet_read(_: &std::path::Path, _: &[f32]) -> Result<String, String> {
+    Err("This build has no Parakeet. Choose a Whisper model in Settings, under Voice.".into())
+}
+
 #[cfg(feature = "local-stt")]
 unsafe extern "C" fn should_stop(flag: *mut std::ffi::c_void) -> bool {
     // SAFETY: points at an AtomicBool kept alive until the reading returns.
@@ -174,11 +210,11 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
     static HEARD: Mutex<(Option<i32>, u32)> = Mutex::new((None, 0));
     const RECHECK_EVERY: u32 = 6;
 
-    let path = crate::models::whisper_path(&state.models_dir, &cfg.stt.local_model);
-    if !path.exists() {
-        return Err("No Whisper model yet. Download one in Settings, under Voice.".into());
+    if !crate::models::installed(&state.models_dir, &cfg.stt.local_model) {
+        return Err("No speech model yet. Download one in Settings, under Voice.".into());
     }
-    let path = path.to_string_lossy().to_string();
+    let parakeet = (cfg.stt.local_model == crate::models::PARAKEET.id).then(|| crate::models::pack_dir(&state.models_dir, crate::models::PARAKEET.id));
+    let path = crate::models::whisper_path(&state.models_dir, &cfg.stt.local_model).to_string_lossy().to_string();
     let language = cfg.stt.language.clone();
 
     tokio::task::spawn_blocking(move || {
@@ -200,6 +236,16 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
             return Err(STOPPED.to_string());
         }
         let started = std::time::Instant::now();
+        if let Some(folder) = parakeet {
+            // Parakeet works out the language by itself and cannot be stopped
+            // half way, but is quick enough that it does not need to be.
+            let text = parakeet_read(&folder, &samples)?;
+            if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(STOPPED.to_string());
+            }
+            LAST_MS.store(started.elapsed().as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
+            return Ok(text);
+        }
         let ctx = {
             let mut slot = LOADED.lock().unwrap();
             match &*slot {
