@@ -451,6 +451,7 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
         (cfg.stt.mic.clone(), cfg.stt.pause_ms.clamp(400, 3000), cfg.stt.mode == "local")
     };
     state.recorder.start(&mic)?;
+    stt::warm(state);
     let session = state.mic_session.fetch_add(1, Ordering::SeqCst) + 1;
     {
         let mut live = state.live.lock().unwrap();

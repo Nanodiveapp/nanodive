@@ -155,35 +155,70 @@ pub fn too_slow_for_live() -> bool {
     LAST_MS.load(std::sync::atomic::Ordering::Relaxed) > LIVE_LIMIT_MS
 }
 
-/// Reads speech with Parakeet v3. The model is loaded once and kept.
+/// Parakeet, loaded once and kept, with the folder it came from.
+#[cfg(feature = "fast-voice")]
+static PARAKEET: std::sync::Mutex<Option<(std::path::PathBuf, sherpa_onnx::OfflineRecognizer)>> = std::sync::Mutex::new(None);
+
+/// Loads Parakeet if it is not loaded yet. This takes a few seconds, once.
+#[cfg(feature = "fast-voice")]
+fn parakeet_load(folder: &std::path::Path) -> Result<(), String> {
+    use sherpa_onnx::{OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
+    let mut slot = PARAKEET.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_some_and(|l| l.0 == folder) {
+        return Ok(());
+    }
+    let file = |name: &str| Some(folder.join(name).to_string_lossy().to_string());
+    let config = OfflineRecognizerConfig {
+        model_config: OfflineModelConfig {
+            transducer: OfflineTransducerModelConfig { encoder: file("encoder.int8.onnx"), decoder: file("decoder.int8.onnx"), joiner: file("joiner.int8.onnx") },
+            tokens: file("tokens.txt"),
+            model_type: Some("nemo_transducer".into()),
+            num_threads: speech_threads(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let recognizer = OfflineRecognizer::create(&config).ok_or("Couldn't load the Parakeet model. Remove it and download it again in Settings, under Voice.")?;
+    *slot = Some((folder.to_path_buf(), recognizer));
+    Ok(())
+}
+
+/// Reads speech with Parakeet v3.
 #[cfg(feature = "fast-voice")]
 fn parakeet_read(folder: &std::path::Path, samples: &[f32]) -> Result<String, String> {
-    use sherpa_onnx::{OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
-    struct Loaded(std::path::PathBuf, OfflineRecognizer);
-    // SAFETY: the recognizer is only used under the READING lock, one reading at a time.
-    unsafe impl Send for Loaded {}
-    static LOADED: std::sync::Mutex<Option<Loaded>> = std::sync::Mutex::new(None);
-    let mut slot = LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_none_or(|l| l.0 != folder) {
-        let file = |name: &str| Some(folder.join(name).to_string_lossy().to_string());
-        let config = OfflineRecognizerConfig {
-            model_config: OfflineModelConfig {
-                transducer: OfflineTransducerModelConfig { encoder: file("encoder.int8.onnx"), decoder: file("decoder.int8.onnx"), joiner: file("joiner.int8.onnx") },
-                tokens: file("tokens.txt"),
-                model_type: Some("nemo_transducer".into()),
-                num_threads: speech_threads(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let recognizer = OfflineRecognizer::create(&config).ok_or("Couldn't load the Parakeet model. Remove it and download it again in Settings, under Voice.")?;
-        *slot = Some(Loaded(folder.to_path_buf(), recognizer));
-    }
-    let recognizer = &slot.as_ref().unwrap().1;
+    parakeet_load(folder)?;
+    let slot = PARAKEET.lock().unwrap_or_else(|e| e.into_inner());
+    let recognizer = &slot.as_ref().ok_or("The Parakeet model is not loaded.")?.1;
     let stream = recognizer.create_stream();
     stream.accept_waveform(audio::RATE as i32, samples);
     recognizer.decode(&stream);
     Ok(stream.get_result().map(|r| r.text).unwrap_or_default())
+}
+
+/// Called when the microphone opens: gets Parakeet ready while the person is
+/// still talking, so the first request does not wait for it to load.
+pub fn warm(state: &AppState) {
+    #[cfg(feature = "fast-voice")]
+    {
+        let id = crate::models::PARAKEET.id;
+        let chosen = {
+            let cfg = state.cfg.lock().unwrap();
+            cfg.stt.mode == "local" && cfg.stt.local_model == id
+        };
+        if chosen && crate::models::installed(&state.models_dir, id) {
+            let folder = crate::models::pack_dir(&state.models_dir, id);
+            std::thread::spawn(move || {
+                let _ = parakeet_load(&folder);
+            });
+        }
+    }
+    #[cfg(not(feature = "fast-voice"))]
+    let _ = state;
+}
+
+#[cfg(not(feature = "fast-voice"))]
+fn parakeet_load(_: &std::path::Path) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(not(feature = "fast-voice"))]
@@ -235,8 +270,10 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
         if cancel.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(STOPPED.to_string());
         }
-        let started = std::time::Instant::now();
         if let Some(folder) = parakeet {
+            // Loading is not counted: only the reading itself says how quick this computer is.
+            parakeet_load(&folder)?;
+            let started = std::time::Instant::now();
             // Parakeet works out the language by itself and cannot be stopped
             // half way, but is quick enough that it does not need to be.
             let text = parakeet_read(&folder, &samples)?;
@@ -259,6 +296,7 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
                 }
             }
         };
+        let started = std::time::Instant::now();
         let mut whisper = ctx.create_state().map_err(|e| e.to_string())?;
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_n_threads(speech_threads());
@@ -536,11 +574,29 @@ mod speed {
                 p.set_language(Some("en"));
                 p.set_no_context(true);
                 p.set_single_segment(true);
+                p.set_audio_ctx(super::audio_window(samples.len()));
+                p.set_suppress_blank(true);
+                p.set_temperature_inc(0.0);
                 p.set_print_progress(false);
                 p.set_print_realtime(false);
+                let t = Instant::now();
                 state.full(p, samples).unwrap();
+                let took = t.elapsed().as_secs_f64();
                 let text: String = (0..state.full_n_segments().unwrap()).map(|i| state.full_get_segment_text_lossy(i).unwrap()).collect();
-                println!("{model}: {} -> {:?}", path.rsplit('/').next().unwrap(), text.trim());
+                println!("{model}: {} -> {took:.2} s {:?}", path.rsplit('/').next().unwrap(), text.trim());
+            }
+        }
+        let folder = std::path::PathBuf::from(format!("{models}/parakeet-v3"));
+        if folder.join("encoder.int8.onnx").exists() {
+            let t = Instant::now();
+            let _ = super::parakeet_read(&folder, &[0.0; 16000]);
+            println!("parakeet: loading took {:.2} s, once", t.elapsed().as_secs_f64());
+            for path in std::env::var("NANODIVE_WAVS").unwrap().split_whitespace() {
+                let samples = read_wav(path);
+                let samples = super::trim(&samples);
+                let t = Instant::now();
+                let text = super::parakeet_read(&folder, samples).unwrap();
+                println!("parakeet: {} ({:.1} s) -> {:.2} s {:?}", path.rsplit('/').next().unwrap(), samples.len() as f64 / 16000.0, t.elapsed().as_secs_f64(), text.trim());
             }
         }
     }
