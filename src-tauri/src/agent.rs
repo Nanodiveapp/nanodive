@@ -588,15 +588,15 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
 
     // The same request in the same place as one that worked before is done
     // again from its recipe, with no model call.
-    let place = front.as_ref().map(|(app, _, url)| replay::place(app, url)).unwrap_or_default();
+    let recipe_place = front.as_ref().map(|(app, _, url)| replay::place(app, url)).unwrap_or_default();
     let recipes = replay::file(&state.cfg_path);
     let mut replayed = String::new();
-    if cfg.replay && cfg.background && !cfg.dry_run && !place.is_empty() {
-        if let Some(recipe) = replay::find(&recipes, task, &place) {
+    if cfg.replay && cfg.background && !cfg.dry_run && !recipe_place.is_empty() {
+        if let Some(recipe) = replay::find(&recipes, task, &recipe_place) {
             emit(app, json!({"kind": "note", "message": "Doing it the way that worked last time.", "tone": "info"}));
             match replay_recipe(app, &cfg, &recipe).await {
                 Ok(()) => {
-                    replay::used(&recipes, task, &place);
+                    replay::used(&recipes, task, &recipe_place);
                     return Ok("Done, the same way as last time.".into());
                 }
                 Err((done, why)) => {
@@ -604,7 +604,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                         return Ok("Stopped.".into());
                     }
                     // The screen is not what the recipe expects any more.
-                    replay::forget(&recipes, task, &place);
+                    replay::forget(&recipes, task, &recipe_place);
                     replayed = format!("(the first {done} steps were already done from a saved recipe; then {why}. Look at the screen and finish the task)");
                 }
             }
@@ -612,7 +612,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
     }
     // The steps of this request, kept if it works and none of them depended on
     // where something was drawn.
-    let mut recipe: Option<Vec<replay::Step>> = (cfg.replay && cfg.background && !cfg.dry_run && !place.is_empty() && replayed.is_empty()).then(Vec::new);
+    let mut recipe: Option<Vec<replay::Step>> = (cfg.replay && cfg.background && !cfg.dry_run && !recipe_place.is_empty() && replayed.is_empty()).then(Vec::new);
 
     let provider = providers::resolve(&cfg, &cfg.provider)?;
     // People talk in follow-ups ("now click the third one"). What they asked
@@ -686,12 +686,12 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
             None => String::new(),
         };
         // What is in front right now: the app, its window, and the page if it is a browser.
-        let place = match &tree {
+        let in_front = match &tree {
             Some(t) if !t.url.is_empty() => format!("In front now: {}, page \"{}\" at {}\n\n", t.app, t.title, t.url.chars().take(160).collect::<String>()),
             Some(t) => format!("In front now: {}, window \"{}\"\n\n", t.app, t.title),
             None => String::new(),
         };
-        let user = format!("{earlier}{place}Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
+        let user = format!("{earlier}{in_front}Task: {task}\n\nActions so far:\n{past}{listed}\n\nWhat is next?");
 
         emit(app, json!({"kind": "status", "state": "thinking"}));
         let think = std::time::Instant::now();
@@ -806,7 +806,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                 }
                 if action.action == "done" {
                     if let Some(steps) = recipe.take().filter(|r| !r.is_empty()) {
-                        replay::record(&recipes, task, &place, steps);
+                        replay::record(&recipes, task, &recipe_place, steps);
                     }
                 }
                 let say = if action.say.is_empty() { action.thought.clone() } else { action.say.clone() };

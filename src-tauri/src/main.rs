@@ -1144,6 +1144,22 @@ fn main() {
                 recent: Mutex::new(Vec::new()),
             });
 
+            // Development builds only: a task written to <NANODIVE_TRACE>/task.txt
+            // is run as if it had been typed, so whole tasks can be tested.
+            #[cfg(debug_assertions)]
+            if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
+                let app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let file = PathBuf::from(dir).join("task.txt");
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        if let Ok(task) = std::fs::read_to_string(&file) {
+                            let _ = std::fs::remove_file(&file);
+                            let _ = run_task(app.clone(), task, None);
+                        }
+                    }
+                });
+            }
             let handle = app.handle().clone();
             let show = MenuItem::with_id(app, "show", "Show or hide Nanodive", true, None::<&str>)?;
             let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
