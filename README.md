@@ -7,7 +7,7 @@
 **The tiny open-source alternative to OpenAI Skydive.**
 
 Tell your computer what to do, by voice or by typing, and watch it do it.<br>
-A 6 MB desktop AI agent (computer-use agent) that works with any model: Ollama and other local LLMs, OpenAI, Claude, Gemini and more.<br>
+A 7 MB desktop AI agent (computer-use agent) that works with any model: Ollama and other local LLMs, OpenAI, Claude, Gemini and more.<br>
 A lighter take on the idea behind Skydive and Freefall.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-38bdf8.svg)](LICENSE)
@@ -17,9 +17,18 @@ A lighter take on the idea behind Skydive and Freefall.
 
 [**Download**](https://github.com/Nanodiveapp/nanodive/releases/latest) · [Website](https://nanodive.app) · [Sponsor](https://opencollective.com/nanodive) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
-<img src="docs/demo.gif" width="820" alt="Nanodive as a small round button: a blue pointer flies to each Calculator button, presses it, and a small pill shows the answer">
+<img src="docs/drawing.gif" width="820" alt="Nanodive draws and colours a fish, a cat and a dog in a Paint web page, moving the mouse by itself">
+
+*"Draw a fish, a cat and a dog side by side, and colour them in."*<br>
+One sentence, 57 steps, 87 seconds (shown at 6x speed). Watch it flood the page yellow by mistake, notice, and undo it.
 
 </div>
+
+## Everyday things, too
+
+<img src="docs/demo.gif" width="820" alt="Nanodive as a small round button: a blue pointer flies to each Calculator button, presses it, and a small pill shows the answer">
+
+A sum on the Calculator, a search, a form to fill in: folded down to one round button, it presses the real buttons while you watch.
 
 ## Watch the tour
 
@@ -31,10 +40,10 @@ Two minutes, with sound: what it does, how to set it up, and how to make it your
 
 Skydive showed what a computer-use agent on your desktop can do. Nanodive is the same idea, small enough to read and open enough to own:
 
-- **Tiny.** A 6 MB app and a 3 MB installer on macOS. No Electron, no bundled browser.
+- **Tiny.** A 7 MB app and a 3 MB installer on macOS. No Electron, no bundled browser.
 - **Any model.** You are not tied to one company. Use a model on your own machine, or any cloud provider.
 - **Private if you want it.** With a local model and local Whisper, nothing leaves your computer.
-- **Readable.** The agent loop is about 300 lines of Rust. No framework.
+- **Readable.** The agent loop is one Rust file you can read in a sitting. No framework.
 
 ## Features
 
@@ -49,14 +58,16 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **Microphone your way** | Click to talk, keep listening, or wake phrase. Set how long a pause ends a request. |
 | **Memory you can read** | Plain Markdown notes it reads before every request: who you are (`user.md`), how it should behave (`instructions.md`), what it has learned (`memory.md`) and what you asked (`history.md`). Edit them in Settings or any editor. Tell it something lasting and it writes it down. |
 | **It keeps the thread** | Requests are a conversation, not one-offs. It knows which page is in front, so "search for best SEO tools" on Bing searches Bing, and "click login" means the login on this page. It remembers the last fifteen minutes of what you asked. |
-| **Local voice** | Download a Whisper model in Settings and speech is transcribed on your computer. Pick your microphone and test it with a live waveform. |
+| **Local voice** | Download a Whisper model, or Parakeet v3 (much quicker on older computers, 25 European languages), in Settings and speech is transcribed on your computer. With a quick model your words appear as you say them. |
+| **Thinking: off, light or deep** | Choose how long the model thinks before each step. Off is the fastest, with models that can switch it off. |
+| **Repeats what worked** (macOS) | Ask for the same thing in the same place and Nanodive does the steps that worked last time, without calling a model. Steps that click by position, send, delete or pay are never kept. |
 | **Instant commands** | "go to google", "search for red shoes", "scroll down", "new tab", "press cmd+k", "open Safari" run in under a second, without calling a model. |
 | **A pointer you can see** | A coloured pointer flies to the spot where Nanodive is about to click, drag or scroll. Choose its style, colour and size. |
 | **Your shortcuts** | Show, talk and stop each have a global shortcut you can change. Hide the bar completely and work with shortcuts only. |
 | **Background mode** (macOS) | Nanodive reads the front app's buttons and fields and presses them directly. Your own pointer does not move, nothing is aimed by pixel, and it falls back to the pointer for apps that do not describe their controls. |
-| **Several actions per reply** | When the next few actions do not need a fresh look, the model sends them together, so a six-step job costs one model call instead of six. |
+| **Several actions per reply** | When the next few actions do not need a fresh look, the model sends them together, so a six-step job costs one model call instead of six. They start while the model is still writing the rest. |
 | **Asks before risky actions** | A 5-second countdown with Cancel and Now before anything that sends, deletes, pays or enters a password. Checked in code, not left to the model. |
-| **You stay in charge** | Move the mouse while Nanodive is about to act and it pauses until you say continue. A global shortcut stops everything. |
+| **You stay in charge** | Move the mouse while Nanodive is about to act and it pauses until you say continue. A global shortcut, or Escape pressed twice, stops everything. It also stops by itself when it is going in circles. |
 | **Dry run** | See the next action without anything being clicked. |
 | **Mobile control** `PRO` | Watch your computer from your phone and send it tasks by typing or talking, through [nanodive.app](https://nanodive.app). |
 
@@ -238,7 +249,7 @@ How Nanodive differs from OpenAI Skydive and from [Freefall](https://github.com/
 |---|---|---|---|
 | Open source | Yes, MIT | No | Yes, MIT |
 | Models | Any: local or cloud, or your ChatGPT or Claude plan | OpenAI only | Any: local or cloud |
-| Built with | Rust and Tauri, one 6 MB app | Part of the ChatGPT app | Swift app with a Python brain |
+| Built with | Rust and Tauri, one 7 MB app | Part of the ChatGPT app | Swift app with a Python brain |
 | Intel Macs | Yes | | No, Apple silicon only |
 | Windows and Linux | Compile, untested | No | Preview |
 | Control from your phone | Yes, through nanodive.app | | No |

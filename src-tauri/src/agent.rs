@@ -673,7 +673,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let dir = memory::folder(&state.cfg_path);
         let notes = if cfg.memory { memory::for_prompt(&dir) } else { String::new() };
         let earlier = if !lines.is_empty() {
-            format!("Earlier requests in this conversation, already handled:\n{}\n\n", lines.join("\n"))
+            format!("Earlier requests in this conversation, already handled (when the task asks for one of them again, do it again from the start; never answer that it was done before):\n{}\n\n", lines.join("\n"))
         } else if cfg.memory {
             // A fresh start: the last things asked before, from the history note.
             let past = memory::recent_history(&dir, 4);
@@ -763,12 +763,19 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
             let (http, provider, user, b64) = (state.http.clone(), provider.clone(), user.clone(), b64.clone());
             tokio::spawn(async move {
                 let mut unfolding = Unfolding::default();
-                let reply = providers::chat_stream(&http, &provider, &system, &user, Some(&b64), |so_far| {
-                    for a in unfolding.feed(so_far) {
-                        let _ = found_tx.send(a);
+                let mut reply = Err(String::new());
+                // Now and then a provider answers with nothing at all: ask once more.
+                for _ in 0..2 {
+                    reply = providers::chat_stream(&http, &provider, &system, &user, Some(&b64), |so_far| {
+                        for a in unfolding.feed(so_far) {
+                            let _ = found_tx.send(a);
+                        }
+                    })
+                    .await;
+                    if !matches!(&reply, Err(e) if e.contains("returned an empty reply")) {
+                        break;
                     }
-                })
-                .await;
+                }
                 reply.map(|text| (text, unfolding.started()))
             })
         };
