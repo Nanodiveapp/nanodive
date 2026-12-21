@@ -240,6 +240,7 @@ async fn user_is_moving(app: &AppHandle) -> bool {
 const CONFIRM_SECONDS: u64 = 5;
 
 pub fn emit(app: &AppHandle, payload: Value) {
+    crate::trace(format_args!("agent: {}", payload.to_string().chars().take(160).collect::<String>()));
     let _ = app.emit("agent", &payload);
     let _ = app.state::<AppState>().events.send(payload.to_string());
 }

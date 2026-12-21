@@ -119,6 +119,17 @@ const DRAFT_EVERY: std::time::Duration = std::time::Duration::from_millis(700);
 /// Quiet this long after speech is taken as the likely end, and read at once.
 const LIKELY_END_MS: u32 = 250;
 
+/// For development: with NANODIVE_TRACE set, prints what the voice pipeline does and when.
+pub fn trace(what: impl std::fmt::Display) {
+    use std::sync::OnceLock;
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    static ON: OnceLock<bool> = OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("NANODIVE_TRACE").is_ok()) {
+        let t = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+        eprintln!("TRACE {t:8.2}s {what}");
+    }
+}
+
 /// Reads what has been recorded so far, without stopping the microphone.
 fn read_draft(app: &AppHandle, session: u64) {
     let state = app.state::<AppState>();
@@ -129,9 +140,11 @@ fn read_draft(app: &AppHandle, session: u64) {
     let taken = std::time::Instant::now();
     state.live.lock().unwrap().running = Some((session, taken));
     let app = app.clone();
+    trace(format_args!("draft start, session {session}, {:.1}s of sound", samples.len() as f64 / audio::RATE as f64));
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
         let heard = stt::transcribe_with(&app, samples, true).await;
+        trace(format_args!("draft done in {:.2}s: {heard:?}", taken.elapsed().as_secs_f64()));
         if let Ok(text) = &heard {
             if state.mic_session.load(Ordering::SeqCst) == session {
                 let _ = app.emit("hearing", text);
@@ -140,6 +153,10 @@ fn read_draft(app: &AppHandle, session: u64) {
         let mut live = state.live.lock().unwrap();
         if live.running == Some((session, taken)) {
             live.running = None;
+        }
+        // A reading stopped for a newer one says nothing about what was said.
+        if heard.as_ref().err().map(String::as_str) == Some(stt::STOPPED) {
+            return;
         }
         live.done.push((session, taken, heard));
         if live.done.len() > 4 {
@@ -313,9 +330,7 @@ fn run_task(app: AppHandle, text: String, ambient: Option<bool>) -> Result<(), S
     if text.is_empty() {
         return Err("Say or type what you want done.".into());
     }
-    if std::env::var("NANODIVE_TRACE").is_ok() {
-        eprintln!("TRACE task: {text:?}");
-    }
+    trace(format_args!("task: {text:?} ambient {ambient:?}"));
     // "ambient" speech came from an open microphone without being addressed
     // to Nanodive by name: the model decides whether it was an instruction.
     let source = if ambient == Some(true) { "ambient" } else { "local" };
@@ -408,16 +423,16 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
             let level = state.recorder.level();
             let _ = app.emit("mic-level", level);
             match vad.feed(level, 50) {
-                vad::Heard::Started => { let _ = app.emit("voice", "started"); }
-                vad::Heard::Ended => { let _ = app.emit("voice", "ended"); }
-                vad::Heard::Idle => { let _ = app.emit("voice", "idle"); }
+                vad::Heard::Started => { trace("voice started"); let _ = app.emit("voice", "started"); }
+                vad::Heard::Ended => { trace("voice ended"); let _ = app.emit("voice", "ended"); }
+                vad::Heard::Idle => { trace("idle"); let _ = app.emit("voice", "idle"); }
                 vad::Heard::Nothing => {}
             }
             // Speech recognised on this computer is read as it is spoken.
             // (A transcription service would charge for every reading.)
             if local && vad.talking() {
                 let now = std::time::Instant::now();
-                let (busy, read_since_voice) = {
+                let (busy, stale, read_since_voice) = {
                     let mut live = state.live.lock().unwrap();
                     if vad.quiet_ms() == 0 {
                         live.last_voice = Some(now);
@@ -425,12 +440,21 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
                     let voice = live.last_voice.unwrap_or(now);
                     let since = live.done.iter().any(|(s, t, _)| *s == session && *t >= voice + AFTER_LAST_WORD)
                         || matches!(live.running, Some((s, t)) if s == session && t >= voice + AFTER_LAST_WORD);
-                    (live.running.is_some(), since)
+                    let stale = matches!(live.running, Some((_, t)) if t < voice + AFTER_LAST_WORD);
+                    (live.running.is_some(), stale, since)
                 };
                 let quiet = vad.quiet_ms();
                 let likely_end = quiet >= LIKELY_END_MS && !read_since_voice;
-                let update = quiet == 0 && vad.speech_ms() >= 400 && last_draft.map_or(true, |t| now - t >= DRAFT_EVERY);
-                if !busy && (likely_end || update) {
+                // Words on screen while talking, when the model is quick enough for it.
+                let update = quiet == 0
+                    && vad.speech_ms() >= 400
+                    && !stt::too_slow_for_live()
+                    && last_draft.map_or(true, |t| now - t >= DRAFT_EVERY);
+                // At the likely end an older reading is stopped: this one is the one that counts.
+                if likely_end && stale {
+                    stt::cancel_draft();
+                }
+                if (likely_end && (!busy || stale)) || (!busy && update) {
                     last_draft = Some(now);
                     read_draft(&app, session);
                 }
@@ -464,6 +488,7 @@ async fn stop_listening(app: AppHandle, state: State<'_, AppState>, reopen: Opti
         let live = state.live.lock().unwrap();
         if live.session == session { live.last_voice } else { None }
     };
+    trace(format_args!("stop_listening, session {session}, reopen {reopen:?}"));
     let samples = state.recorder.stop()?;
     // Hands-free: open the microphone again before the slow part, so words
     // said while this recording is being read are not lost.
@@ -472,10 +497,20 @@ async fn stop_listening(app: AppHandle, state: State<'_, AppState>, reopen: Opti
         let _ = open_mic(&app, &state);
     }
     // Usually the text was read during the pause that ended the request.
+    let asked = std::time::Instant::now();
     let heard = match finished_draft(&state, session, last_voice).await {
-        Some(heard) => heard,
-        None => stt::transcribe(&app, samples).await,
+        Some(heard) => {
+            trace(format_args!("used the draft after {:.2}s", asked.elapsed().as_secs_f64()));
+            heard
+        }
+        None => {
+            trace(format_args!("no draft to use (waited {:.2}s), reading it all", asked.elapsed().as_secs_f64()));
+            // A live reading of only part of it would hold this one up.
+            stt::cancel_draft();
+            stt::transcribe(&app, samples).await
+        }
     };
+    trace(format_args!("heard after {:.2}s: {heard:?}", asked.elapsed().as_secs_f64()));
     if std::env::var("NANODIVE_TRACE").is_ok() {
         eprintln!("TRACE heard: {heard:?}");
     }

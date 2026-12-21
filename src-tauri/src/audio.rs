@@ -46,6 +46,7 @@ impl Recorder {
     /// A copy of the recording so far, mono at 16 kHz, without stopping it.
     pub fn snapshot(&self) -> Vec<f32> {
         let copy = self.live.lock().unwrap().clone();
+        crate::trace(format_args!("snapshot: {} raw samples at {} Hz", copy.len(), self.rate.load(Ordering::Relaxed)));
         resample(&copy, self.rate.load(Ordering::Relaxed), RATE)
     }
 

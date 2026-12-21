@@ -54,6 +54,9 @@ fn audio_window(samples: usize) -> i32 {
     ((samples as f64 / audio::RATE as f64 * 50.0) as i32 + 64).clamp(256, 1500)
 }
 
+/// What a live reading returns when a newer one replaced it.
+pub const STOPPED: &str = "stopped";
+
 pub async fn transcribe(app: &AppHandle, samples: Vec<f32>) -> Result<String, String> {
     transcribe_with(app, samples, false).await
 }
@@ -62,9 +65,10 @@ pub async fn transcribe(app: &AppHandle, samples: Vec<f32>) -> Result<String, St
 /// as they speak, and becomes the answer when nothing was said after it.
 pub async fn transcribe_with(app: &AppHandle, samples: Vec<f32>, draft: bool) -> Result<String, String> {
     // For development: NANODIVE_TRACE=<folder> keeps each recording as it was heard.
-    if let (false, Ok(dir)) = (draft, std::env::var("NANODIVE_TRACE")) {
+    if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let _ = std::fs::write(format!("{dir}/{stamp}-heard.wav"), audio::wav(&samples));
+        let kind = if draft { "draft" } else { "heard" };
+        let _ = std::fs::write(format!("{dir}/{stamp}-{kind}.wav"), audio::wav(&samples));
     }
     let mut samples = trim(&samples).to_vec();
     // A quiet microphone is brought up to a normal level, which recognition handles far better.
@@ -123,6 +127,35 @@ async fn local(_: &AppState, _: &crate::config::Config, _: Vec<f32>, _: bool) ->
     Err("This build has no local Whisper. Choose a transcription API in Settings, under Voice.".into())
 }
 
+/// One reading at a time: two side by side each take as long as both together.
+#[cfg(feature = "local-stt")]
+static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Set to stop the live reading under way, when a newer one is needed.
+static DRAFT_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
+/// How long the last full reading took, in milliseconds.
+static LAST_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Above this, words cannot be shown as they are spoken: each reading would
+/// arrive after the next words, and would hold up the one that matters.
+const LIVE_LIMIT_MS: u32 = 1500;
+
+/// Stops the live reading under way, if there is one.
+pub fn cancel_draft() {
+    if let Some(flag) = DRAFT_CANCEL.lock().unwrap().take() {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The speech model is too slow on this computer to show words as they are spoken.
+pub fn too_slow_for_live() -> bool {
+    LAST_MS.load(std::sync::atomic::Ordering::Relaxed) > LIVE_LIMIT_MS
+}
+
+#[cfg(feature = "local-stt")]
+unsafe extern "C" fn should_stop(flag: *mut std::ffi::c_void) -> bool {
+    // SAFETY: points at an AtomicBool kept alive until the reading returns.
+    unsafe { (*(flag as *const std::sync::atomic::AtomicBool)).load(std::sync::atomic::Ordering::SeqCst) }
+}
+
 #[cfg(feature = "local-stt")]
 async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>, draft: bool) -> Result<String, String> {
     use std::sync::{Arc, Mutex};
@@ -144,6 +177,16 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
     let language = cfg.stt.language.clone();
 
     tokio::task::spawn_blocking(move || {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if draft {
+            cancel_draft();
+            *DRAFT_CANCEL.lock().unwrap() = Some(cancel.clone());
+        }
+        let _turn = READING.lock().unwrap_or_else(|e| e.into_inner());
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(STOPPED.to_string());
+        }
+        let started = std::time::Instant::now();
         let ctx = {
             let mut slot = LOADED.lock().unwrap();
             match &*slot {
@@ -189,7 +232,19 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
-        whisper.full(params, &samples).map_err(|e| format!("Transcription failed: {e}"))?;
+        if draft {
+            // SAFETY: `cancel` outlives `full`, which is the only caller.
+            unsafe {
+                params.set_abort_callback(Some(should_stop));
+                params.set_abort_callback_user_data(std::sync::Arc::as_ptr(&cancel) as *mut std::ffi::c_void);
+            }
+        }
+        let result = whisper.full(params, &samples);
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(STOPPED.to_string());
+        }
+        result.map_err(|e| format!("Transcription failed: {e}"))?;
+        LAST_MS.store(started.elapsed().as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
         if auto && lang == "auto" {
             if let Ok(id) = whisper.full_lang_id_from_state() {
                 HEARD.lock().unwrap().0 = Some(id);
