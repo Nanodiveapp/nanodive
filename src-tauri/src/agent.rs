@@ -425,7 +425,7 @@ async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>, tree: Op
 struct Circles {
     /// Each round's screen before it acted, and the kinds of things it did.
     rounds: Vec<(Vec<u8>, String)>,
-    /// Rounds in a row that looked like repeats.
+    /// Rounds that looked like repeats since the screen last moved on.
     repeats: usize,
 }
 
@@ -436,8 +436,14 @@ impl Circles {
             Some((_, last)) => self.rounds.iter().rev().take(6).filter(|(s, did)| did == last && screen::nearly_same(s, sig)).count(),
             None => 0,
         };
-        self.repeats = if same >= 2 { self.repeats + 1 } else { 0 };
-        self.repeats > 0
+        // One round done a little differently does not start the count again;
+        // a screen that has really moved on does.
+        if same >= 2 {
+            self.repeats += 1;
+        } else if same == 0 {
+            self.repeats = 0;
+        }
+        same >= 2
     }
 
     /// Adds a finished round. What was typed counts, where it was clicked
@@ -928,7 +934,11 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                     true
                 }
             };
-            did.push_str(&format!("{} {}{}{}|", action.action, action.text, action.keys, action.target));
+            // Three clicks or four, it is the same kind of thing.
+            let kind = format!("{} {}{}{}|", action.action, action.text, action.keys, action.target);
+            if !did.ends_with(&kind) {
+                did.push_str(&kind);
+            }
             opened |= matches!(action.action.as_str(), "open" | "key");
             if action.action != "wait" {
                 last_label = action.label();
