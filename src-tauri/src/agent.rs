@@ -415,6 +415,12 @@ async fn execute(app: &AppHandle, a: &Action, map: Option<screen::Map>, tree: Op
     result?
 }
 
+/// Whether another window came in front of the page or app being worked on.
+/// Moving to another page is not that, and neither is opening something.
+fn covered(app: &str, url: &str, app_now: &str, url_now: &str, opened: bool) -> bool {
+    !opened && (app != app_now || (!url.is_empty() && url_now.is_empty()))
+}
+
 /// A step that worked, as a recipe keeps it. None when it depends on where
 /// something was drawn, which may be elsewhere next time.
 fn to_step(a: &Action) -> Option<replay::Step> {
@@ -731,6 +737,8 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         let mut batch = 0usize;
         let mut i = 0usize;
         let mut last_label = String::new();
+        // This reply opened an app or address, or switched windows with the keyboard.
+        let mut opened = false;
         loop {
             let mut action = if let Some(a) = queue.pop_front() {
                 a
@@ -803,6 +811,15 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                         history.push("(you said done, but the screen did NOT change after that action, so it missed; look again and try another way)".into());
                         break;
                     }
+                    // A window nobody asked for (a colour picker, a save question, an
+                    // alert) may now cover the work: look again before believing "done".
+                    let now = tokio::task::spawn_blocking(ax::front_page).await.ok().flatten();
+                    if let (Some(t), Some((app_now, title, url))) = (&tree, &now) {
+                        if covered(&t.app, &t.url, app_now, url, opened) {
+                            history.push(format!("(you said done, but a window \"{title}\" of {app_now} is now in front that was not there before; look at it, deal with it if it was not wanted, and only then say done)"));
+                            break;
+                        }
+                    }
                 }
                 if action.action == "done" {
                     if let Some(steps) = recipe.take().filter(|r| !r.is_empty()) {
@@ -865,6 +882,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
                     true
                 }
             };
+            opened |= matches!(action.action.as_str(), "open" | "key");
             if action.action != "wait" {
                 last_label = action.label();
             }
@@ -921,6 +939,18 @@ mod tests {
                 println!("   one action, read at the end: {}", reply.chars().take(160).collect::<String>());
             }
         }
+    }
+
+    #[test]
+    fn a_window_that_covers_the_work_is_noticed() {
+        // The Mac's colour picker over a drawing page.
+        assert!(covered("Firefox", "https://paint.js.org/", "Firefox", "", false));
+        // Another app came forward.
+        assert!(covered("Finder", "", "Installer", "", false));
+        // Following a link, and opening an app on purpose.
+        assert!(!covered("Firefox", "https://a.com/", "Firefox", "https://b.com/", false));
+        assert!(!covered("Finder", "", "Notes", "", true));
+        assert!(!covered("Notes", "", "Notes", "", false));
     }
 
     #[test]

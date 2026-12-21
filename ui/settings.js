@@ -155,6 +155,7 @@ function renderProviderForm() {
 
 // The model field and list stay out of the way until there is a key to list models with.
 function showModelFields() {
+  renderThinking();
   const p = spec(S.config.provider);
   const ready = p.kind === "cli" || canList(p);
   $("f-model").hidden = !ready;
@@ -287,6 +288,22 @@ document.querySelectorAll("#stt-listen button").forEach((b) => b.addEventListene
 $("stt-phrases").addEventListener("input", (e) => { S.config.stt.wake_phrases = e.target.value; save(); });
 $("stt-follow").addEventListener("input", (e) => { S.config.stt.follow_seconds = Number(e.target.value); save(); renderListen(); });
 $("stt-pause").addEventListener("input", (e) => { S.config.stt.pause_ms = Number(e.target.value); save(); renderListen(); });
+
+// ---- thinking -------------------------------------------------------------------
+
+const THINK_HELP = {
+  off: "Fastest. The model answers straight away, which suits clicking, opening and typing. Some models cannot stop thinking; those think as little as they can.",
+  low: "A short think before each step. A good balance for most models.",
+  high: "Slowest, often twice as long per step. For long or tricky tasks.",
+};
+function renderThinking() {
+  const level = THINK_HELP[S.config.thinking] ? S.config.thinking : "low";
+  document.querySelectorAll("#think-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === level));
+  $("think-help").textContent = THINK_HELP[level];
+}
+document.querySelectorAll("#think-seg button").forEach((b) =>
+  b.addEventListener("click", () => { S.config.thinking = b.dataset.v; save(); renderThinking(); })
+);
 
 // ---- memory -------------------------------------------------------------------
 

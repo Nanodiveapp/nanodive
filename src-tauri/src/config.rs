@@ -187,6 +187,8 @@ pub struct Config {
     pub providers: HashMap<String, ProviderCfg>,
     pub stt: SttCfg,
     pub remote: RemoteCfg,
+    /// How much the model may think before each step: "off", "low" or "high".
+    pub thinking: String,
     pub max_steps: u32,
     /// Show what would happen without clicking or typing.
     pub dry_run: bool,
@@ -223,6 +225,7 @@ impl Default for Config {
             providers: HashMap::new(),
             stt: SttCfg::default(),
             remote: RemoteCfg::default(),
+            thinking: "low".into(),
             max_steps: 15,
             dry_run: false,
             confirm_risky: true,
