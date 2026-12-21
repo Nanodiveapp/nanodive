@@ -58,16 +58,17 @@ fn audio_window(samples: usize) -> i32 {
 pub const STOPPED: &str = "stopped";
 
 pub async fn transcribe(app: &AppHandle, samples: Vec<f32>) -> Result<String, String> {
-    transcribe_with(app, samples, false).await
+    transcribe_with(app, samples, None).await
 }
 
-/// `draft` is a reading taken while the person is still talking: it is shown
-/// as they speak, and becomes the answer when nothing was said after it.
-pub async fn transcribe_with(app: &AppHandle, samples: Vec<f32>, draft: bool) -> Result<String, String> {
+/// `draft` is the microphone session of a reading taken while the person is
+/// still talking: it is shown as they speak, and becomes the answer when
+/// nothing was said after it.
+pub async fn transcribe_with(app: &AppHandle, samples: Vec<f32>, draft: Option<u64>) -> Result<String, String> {
     // For development: NANODIVE_TRACE=<folder> keeps each recording as it was heard.
     if let Ok(dir) = std::env::var("NANODIVE_TRACE") {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let kind = if draft { "draft" } else { "heard" };
+        let kind = if draft.is_some() { "draft" } else { "heard" };
         let _ = std::fs::write(format!("{dir}/{stamp}-{kind}.wav"), audio::wav(&samples));
     }
     let mut samples = trim(&samples).to_vec();
@@ -123,26 +124,30 @@ async fn via_api(state: &AppState, cfg: &crate::config::Config, samples: &[f32])
 }
 
 #[cfg(not(feature = "local-stt"))]
-async fn local(_: &AppState, _: &crate::config::Config, _: Vec<f32>, _: bool) -> Result<String, String> {
+async fn local(_: &AppState, _: &crate::config::Config, _: Vec<f32>, _: Option<u64>) -> Result<String, String> {
     Err("This build has no local Whisper. Choose a transcription API in Settings, under Voice.".into())
 }
 
 /// One reading at a time: two side by side each take as long as both together.
 #[cfg(feature = "local-stt")]
 static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// Set to stop the live reading under way, when a newer one is needed.
-static DRAFT_CANCEL: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = std::sync::Mutex::new(None);
+/// Live readings under way, by microphone session, each with a flag that stops it.
+static DRAFTS: std::sync::Mutex<Vec<(u64, std::sync::Arc<std::sync::atomic::AtomicBool>)>> = std::sync::Mutex::new(Vec::new());
 /// How long the last full reading took, in milliseconds.
 static LAST_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Above this, words cannot be shown as they are spoken: each reading would
 /// arrive after the next words, and would hold up the one that matters.
 const LIVE_LIMIT_MS: u32 = 1500;
 
-/// Stops the live reading under way, if there is one.
-pub fn cancel_draft() {
-    if let Some(flag) = DRAFT_CANCEL.lock().unwrap().take() {
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
+/// Stops the live readings of one microphone session. Only newer speech in
+/// the same session makes a reading useless; another session may still need it.
+pub fn cancel_draft(session: u64) {
+    DRAFTS.lock().unwrap().retain(|(s, flag)| {
+        if *s == session {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        *s != session
+    });
 }
 
 /// The speech model is too slow on this computer to show words as they are spoken.
@@ -157,7 +162,7 @@ unsafe extern "C" fn should_stop(flag: *mut std::ffi::c_void) -> bool {
 }
 
 #[cfg(feature = "local-stt")]
-async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>, draft: bool) -> Result<String, String> {
+async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>, draft: Option<u64>) -> Result<String, String> {
     use std::sync::{Arc, Mutex};
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -178,10 +183,18 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
 
     tokio::task::spawn_blocking(move || {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        if draft {
-            cancel_draft();
-            *DRAFT_CANCEL.lock().unwrap() = Some(cancel.clone());
+        if let Some(session) = draft {
+            cancel_draft(session);
+            DRAFTS.lock().unwrap().push((session, cancel.clone()));
         }
+        // Whatever happens below, this reading leaves the list when it ends.
+        struct Leave(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Leave {
+            fn drop(&mut self) {
+                DRAFTS.lock().unwrap().retain(|(_, flag)| !std::sync::Arc::ptr_eq(flag, &self.0));
+            }
+        }
+        let _leave = Leave(cancel.clone());
         let _turn = READING.lock().unwrap_or_else(|e| e.into_inner());
         if cancel.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(STOPPED.to_string());
@@ -207,7 +220,7 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
         let remembered = if auto {
             let mut heard = HEARD.lock().unwrap();
             // Drafts are not counted: a long sentence would otherwise ask for a check every few seconds.
-            if !draft {
+            if draft.is_none() {
                 heard.1 += 1;
             }
             if heard.1 % RECHECK_EVERY == 0 { None } else { heard.0 }
@@ -232,7 +245,7 @@ async fn local(state: &AppState, cfg: &crate::config::Config, samples: Vec<f32>,
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
-        if draft {
+        if draft.is_some() {
             // SAFETY: `cancel` outlives `full`, which is the only caller.
             unsafe {
                 params.set_abort_callback(Some(should_stop));
@@ -453,6 +466,36 @@ mod speed {
             let name = path.rsplit('/').next().unwrap();
             println!("{name}: {drafts} live readings | wait after the pause: before {:.2} s, now {:.2} s", before_wait.as_secs_f64(), now_wait.as_secs_f64());
             println!("   before: {before_text:?}\n   now:    {now_text:?}");
+        }
+    }
+
+    /// Prints what each model hears in each recording.
+    /// NANODIVE_WAVS="a.wav b.wav" cargo test --release read_recordings -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn read_recordings() {
+        let models = dirs_models();
+        for model in ["base", "large-v3-turbo-q5_0"] {
+            let ctx = WhisperContext::new_with_params(&format!("{models}/ggml-{model}.bin"), WhisperContextParameters::default()).unwrap();
+            for path in std::env::var("NANODIVE_WAVS").unwrap().split_whitespace() {
+                let samples = read_wav(path);
+                let samples = super::trim(&samples);
+                if samples.len() < 16000 / 3 {
+                    println!("{model}: {} -> (silence)", path.rsplit('/').next().unwrap());
+                    continue;
+                }
+                let mut state = ctx.create_state().unwrap();
+                let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+                p.set_n_threads(super::speech_threads());
+                p.set_language(Some("en"));
+                p.set_no_context(true);
+                p.set_single_segment(true);
+                p.set_print_progress(false);
+                p.set_print_realtime(false);
+                state.full(p, samples).unwrap();
+                let text: String = (0..state.full_n_segments().unwrap()).map(|i| state.full_get_segment_text_lossy(i).unwrap()).collect();
+                println!("{model}: {} -> {:?}", path.rsplit('/').next().unwrap(), text.trim());
+            }
         }
     }
 

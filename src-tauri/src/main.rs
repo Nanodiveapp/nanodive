@@ -106,8 +106,8 @@ pub struct Live {
     session: u64,
     /// When a voice was last heard in that session.
     last_voice: Option<std::time::Instant>,
-    /// A reading under way: its session and when its sound was taken.
-    running: Option<(u64, std::time::Instant)>,
+    /// Readings under way: session and when the sound was taken.
+    running: Vec<(u64, std::time::Instant)>,
     /// The last few finished readings: session, when the sound was taken, and the text.
     done: Vec<(u64, std::time::Instant, Result<String, String>)>,
 }
@@ -138,12 +138,12 @@ fn read_draft(app: &AppHandle, session: u64) {
         return;
     }
     let taken = std::time::Instant::now();
-    state.live.lock().unwrap().running = Some((session, taken));
+    state.live.lock().unwrap().running.push((session, taken));
     let app = app.clone();
     trace(format_args!("draft start, session {session}, {:.1}s of sound", samples.len() as f64 / audio::RATE as f64));
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let heard = stt::transcribe_with(&app, samples, true).await;
+        let heard = stt::transcribe_with(&app, samples, Some(session)).await;
         trace(format_args!("draft done in {:.2}s: {heard:?}", taken.elapsed().as_secs_f64()));
         if let Ok(text) = &heard {
             if state.mic_session.load(Ordering::SeqCst) == session {
@@ -151,9 +151,7 @@ fn read_draft(app: &AppHandle, session: u64) {
             }
         }
         let mut live = state.live.lock().unwrap();
-        if live.running == Some((session, taken)) {
-            live.running = None;
-        }
+        live.running.retain(|r| *r != (session, taken));
         // A reading stopped for a newer one says nothing about what was said.
         if heard.as_ref().err().map(String::as_str) == Some(stt::STOPPED) {
             return;
@@ -177,7 +175,7 @@ async fn finished_draft(state: &AppState, session: u64, last_voice: Option<std::
             if let Some((_, _, heard)) = live.done.iter().rev().find(|(s, t, _)| *s == session && covers(*t)) {
                 return Some(heard.clone());
             }
-            let under_way = matches!(live.running, Some((s, t)) if s == session && covers(t));
+            let under_way = live.running.iter().any(|(s, t)| *s == session && covers(*t));
             if !under_way || std::time::Instant::now() > give_up {
                 return None;
             }
@@ -439,9 +437,9 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
                     }
                     let voice = live.last_voice.unwrap_or(now);
                     let since = live.done.iter().any(|(s, t, _)| *s == session && *t >= voice + AFTER_LAST_WORD)
-                        || matches!(live.running, Some((s, t)) if s == session && t >= voice + AFTER_LAST_WORD);
-                    let stale = matches!(live.running, Some((_, t)) if t < voice + AFTER_LAST_WORD);
-                    (live.running.is_some(), stale, since)
+                        || live.running.iter().any(|(s, t)| *s == session && *t >= voice + AFTER_LAST_WORD);
+                    let stale = live.running.iter().any(|(s, t)| *s == session && *t < voice + AFTER_LAST_WORD);
+                    (!live.running.is_empty(), stale, since)
                 };
                 let quiet = vad.quiet_ms();
                 let likely_end = quiet >= LIKELY_END_MS && !read_since_voice;
@@ -452,7 +450,7 @@ fn open_mic(app: &AppHandle, state: &AppState) -> Result<(), String> {
                     && last_draft.map_or(true, |t| now - t >= DRAFT_EVERY);
                 // At the likely end an older reading is stopped: this one is the one that counts.
                 if likely_end && stale {
-                    stt::cancel_draft();
+                    stt::cancel_draft(session);
                 }
                 if (likely_end && (!busy || stale)) || (!busy && update) {
                     last_draft = Some(now);
@@ -506,7 +504,7 @@ async fn stop_listening(app: AppHandle, state: State<'_, AppState>, reopen: Opti
         None => {
             trace(format_args!("no draft to use (waited {:.2}s), reading it all", asked.elapsed().as_secs_f64()));
             // A live reading of only part of it would hold this one up.
-            stt::cancel_draft();
+            stt::cancel_draft(session);
             stt::transcribe(&app, samples).await
         }
     };
