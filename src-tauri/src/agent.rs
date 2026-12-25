@@ -60,6 +60,7 @@ impl Action {
                 _ => "Drag".into(),
             },
             "wait" => "Wait".into(),
+            "lookup" => format!("Look up \"{}\"", short(&self.text, 48)),
             other => other.to_string(),
         }
     }
@@ -206,7 +207,7 @@ fn uses_grid(provider: &providers::Resolved) -> bool {
 /// not to be meant for Nanodive.
 const IGNORED: &str = "\u{0}ignored";
 
-fn system_prompt(w: u32, h: u32, grid: bool, ambient: bool, learn: bool) -> String {
+fn system_prompt(w: u32, h: u32, grid: bool, ambient: bool, learn: bool, lookup: bool) -> String {
     let overheard = if ambient {
         "\nThis request was picked up by an always-on microphone, in whatever language the user speaks. It may be an instruction for you, or it may be someone talking to another person, a video, or a misheard noise. If it is not clearly something to do on the computer or a question for you, reply only {\"action\":\"ignore\"} and do nothing."
     } else {
@@ -214,6 +215,11 @@ fn system_prompt(w: u32, h: u32, grid: bool, ambient: bool, learn: bool) -> Stri
     };
     let remember = if learn {
         "\n- remember: text (saves one lasting fact about the user or how they want things done, when they tell you something worth keeping for next time; put it in a list with the rest of your actions)"
+    } else {
+        ""
+    };
+    let lookup = if lookup {
+        "\n- lookup: text (searches the web and gives you the best pages with short extracts, without touching the screen. Use it for questions about facts, news, prices or how to do something, and to find the right address to open. Then answer with done, or open the page. Not for what is on the user's own screen or accounts)"
     } else {
         ""
     };
@@ -241,7 +247,7 @@ Actions:
 - open: app (an application name or a web address)
 - wait: waits one second for the screen to settle
 - done: say (one or two sentences for the user: the result, or the answer to their question)
-- ask: say (a question for the user, when you cannot continue without them){remember}
+- ask: say (a question for the user, when you cannot continue without them){remember}{lookup}
 
 To save time, when the next few actions do not depend on seeing the result of the one before (pressing several listed controls, clicking a field then typing then pressing enter), reply with several at once:
 {{"thought":"Enter the sum.","actions":[{{"action":"press","id":3}},{{"action":"press","id":7}},{{"action":"key","keys":"enter"}}]}}
@@ -752,7 +758,7 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
 
         emit(app, json!({"kind": "status", "state": "thinking"}));
         let think = std::time::Instant::now();
-        let system = system_prompt(shot.w, shot.h, grid, source == "ambient", cfg.memory && cfg.memory_learn);
+        let system = system_prompt(shot.w, shot.h, grid, source == "ambient", cfg.memory && cfg.memory_learn, !cfg.exa_key.trim().is_empty());
         // Turn grid answers into the same units as pixel answers.
         let map = if grid { screen::Map { sx: shot.map.sx * shot.w as f64 / 1000.0, sy: shot.map.sy * shot.h as f64 / 1000.0, ..shot.map } } else { shot.map };
 
@@ -798,6 +804,8 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
         // This reply opened an app or address, or switched windows with the keyboard.
         let mut opened = false;
         let mut did = String::new();
+        // A look-up in this reply: its results must be read before anything is answered.
+        let mut looked = false;
         loop {
             let mut action = if let Some(a) = queue.pop_front() {
                 a
@@ -853,12 +861,37 @@ async fn run_inner(app: &AppHandle, task: &str, source: &str) -> Result<String, 
             if action.action == "ignore" {
                 return Ok(IGNORED.into());
             }
+            if action.action == "lookup" {
+                // Not on screen: the result goes to the model, which reads it next round.
+                n += 1;
+                emit(app, json!({"kind": "step", "n": n, "label": action.label(), "thought": action.thought}));
+                let found = tokio::select! {
+                    r = crate::exa::look_up(&state.http, &cfg.exa_key, &action.text) => r,
+                    _ = state.stop_signal.notified() => return Ok("Stopped.".into()),
+                };
+                match found {
+                    Ok(text) => history.push(format!("{n}. {} -> found:\n{text}", action.label())),
+                    Err(e) => {
+                        emit(app, json!({"kind": "note", "message": e}));
+                        history.push(format!("{n}. {} -> failed: {e}", action.label()));
+                    }
+                }
+                // Not kept for repeating: the answer may be different next time.
+                recipe = None;
+                did.push_str("lookup|");
+                looked = true;
+                continue;
+            }
             if action.action == "remember" {
                 if cfg.memory && cfg.memory_learn {
                     let _ = memory::remember(&memory::folder(&state.cfg_path), &action.text);
                     emit(app, json!({"kind": "note", "message": format!("Remembered: {}", action.text.chars().take(120).collect::<String>()), "tone": "info"}));
                 }
                 continue;
+            }
+            if looked && matches!(action.action.as_str(), "done" | "ask") {
+                // Written before the results came back: read them first.
+                break;
             }
             if matches!(action.action.as_str(), "done" | "ask") {
                 // "Done" in the same reply as the action was a guess made before
@@ -983,7 +1016,7 @@ mod tests {
         let jpeg = std::fs::read(std::env::var("NANODIVE_SHOT").unwrap()).unwrap();
         let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg);
         let task = std::env::var("NANODIVE_TASK").unwrap();
-        let system = system_prompt(1280, 800, uses_grid(&provider), false, false);
+        let system = system_prompt(1280, 800, uses_grid(&provider), false, false, false);
         let user = format!("Task: {task}\n\nActions so far:\nnone yet\n\nWhat is next?");
         let http = reqwest::Client::new();
         let rt = tokio::runtime::Runtime::new().unwrap();

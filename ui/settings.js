@@ -296,7 +296,19 @@ const THINK_HELP = {
   low: "A short think before each step. A good balance for most models.",
   high: "Slowest, often twice as long per step. For long or tricky tasks.",
 };
+function renderLookup() {
+  if (document.activeElement !== $("exa-key")) $("exa-key").value = S.config.exa_key || "";
+}
+$("exa-key").addEventListener("input", (e) => { S.config.exa_key = e.target.value.trim(); save(); msg("exa-msg", ""); });
+$("exa-get").addEventListener("click", () => invoke("open_external", { url: "https://dashboard.exa.ai/api-keys" }));
+$("exa-test").addEventListener("click", async () => {
+  if (!S.config.exa_key) return msg("exa-msg", "Paste a key first.", "err");
+  msg("exa-msg", "Searching…");
+  try { msg("exa-msg", await invoke("exa_test", { key: S.config.exa_key }), "ok"); } catch (e) { msg("exa-msg", String(e), "err"); }
+});
+
 function renderThinking() {
+  renderLookup();
   const level = THINK_HELP[S.config.thinking] ? S.config.thinking : "low";
   document.querySelectorAll("#think-seg button").forEach((b) => b.classList.toggle("on", b.dataset.v === level));
   $("think-help").textContent = THINK_HELP[level];

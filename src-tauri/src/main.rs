@@ -5,6 +5,7 @@ mod agent;
 mod audio;
 mod ax;
 mod cli;
+mod exa;
 mod config;
 mod input;
 mod memory;
@@ -352,6 +353,15 @@ fn memory_set(state: State<AppState>, id: String, text: String) -> Result<(), St
 }
 
 /// Opens the memory folder in the file manager.
+/// Tries an Exa key with a real search, and says how many pages came back.
+#[tauri::command]
+async fn exa_test(state: State<'_, AppState>, key: String) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    let found = exa::look_up(&state.http, &key, "Nanodive open-source desktop agent").await?;
+    let pages = found.lines().filter(|l| l.chars().next().is_some_and(|c| c.is_ascii_digit())).count();
+    Ok(format!("Works: {pages} pages in {:.1} s.", started.elapsed().as_secs_f64()))
+}
+
 /// How many requests are kept to be done again without the model.
 #[tauri::command]
 fn replay_count(state: State<AppState>) -> usize {
@@ -1248,6 +1258,7 @@ fn main() {
             memory_open,
             cancel_listening,
             replay_count,
+            exa_test,
             replay_clear,
             forget_listening,
             pair_start,

@@ -189,6 +189,8 @@ pub struct Config {
     pub remote: RemoteCfg,
     /// How much the model may think before each step: "off", "low" or "high".
     pub thinking: String,
+    /// Exa key for looking things up on the web without the browser. Empty: not used.
+    pub exa_key: String,
     pub max_steps: u32,
     /// Show what would happen without clicking or typing.
     pub dry_run: bool,
@@ -226,6 +228,7 @@ impl Default for Config {
             stt: SttCfg::default(),
             remote: RemoteCfg::default(),
             thinking: "low".into(),
+            exa_key: String::new(),
             max_steps: 15,
             dry_run: false,
             confirm_risky: true,

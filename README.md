@@ -59,6 +59,7 @@ Skydive showed what a computer-use agent on your desktop can do. Nanodive is the
 | **Memory you can read** | Plain Markdown notes it reads before every request: who you are (`user.md`), how it should behave (`instructions.md`), what it has learned (`memory.md`) and what you asked (`history.md`). Edit them in Settings or any editor. Tell it something lasting and it writes it down. |
 | **It keeps the thread** | Requests are a conversation, not one-offs. It knows which page is in front, so "search for best SEO tools" on Bing searches Bing, and "click login" means the login on this page. It remembers the last fifteen minutes of what you asked. |
 | **Local voice** | Download a Whisper model, or Parakeet v3 (much quicker on older computers, 25 European languages), in Settings and speech is transcribed on your computer. With a quick model your words appear as you say them. |
+| **Looks things up** | Optional, with an [Exa](https://exa.ai) key: questions about facts, news or how to do something are answered from one web search instead of clicking through a browser. |
 | **Thinking: off, light or deep** | Choose how long the model thinks before each step. Off is the fastest, with models that can switch it off. |
 | **Repeats what worked** (macOS) | Ask for the same thing in the same place and Nanodive does the steps that worked last time, without calling a model. Steps that click by position, send, delete or pay are never kept. |
 | **Instant commands** | "go to google", "search for red shoes", "scroll down", "new tab", "press cmd+k", "open Safari" run in under a second, without calling a model. |
@@ -177,6 +178,7 @@ Each model step took one reply of 2 to 5 seconds. The two countdowns are the saf
 | Cloud model | Your task, screenshots, the title and address of the page in front, your memory notes if memory is on, and, in Background mode, the names of the controls in the front app or web page (never your other tabs) | The provider you chose |
 | Codex CLI or Claude Code | Your task and screenshots | OpenAI or Anthropic, through that program |
 | Provider transcription | Your recording | The provider you chose |
+| Look-ups, with an Exa key | Only the search words | Exa |
 | Update check (can be turned off) | Only a request for the latest version number | GitHub, at start and every six hours |
 | Mobile control on | Screen frames and step text | Nanodive Cloud, then the browser you signed in from. Not stored. |
 
