@@ -15,7 +15,9 @@ A lighter take on the idea behind Skydive and Freefall.
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-8b98ad.svg)](#platforms)
 [![Stars](https://img.shields.io/github/stars/Nanodiveapp/nanodive?style=flat&color=fbbf24)](https://github.com/Nanodiveapp/nanodive/stargazers)
 
-[**Download**](https://github.com/Nanodiveapp/nanodive/releases/latest) · [Website](https://nanodive.app) · [Sponsor](https://opencollective.com/nanodive) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+[**Download**](https://github.com/Nanodiveapp/nanodive/releases/latest) · [Website](https://nanodive.app) · [Sponsor](#sponsors) · [How it works](#how-it-works) · [Build from source](#build-from-source)
+
+<sub>Your logo could be here: <a href="mailto:hello@nanodive.app?subject=Top%20sponsor%20spot%20on%20Nanodive">become the top sponsor</a>.</sub>
 
 <img src="docs/drawing.gif" width="820" alt="Nanodive draws and colours a fish, a cat and a dog in a Paint web page, moving the mouse by itself">
 
@@ -221,11 +223,11 @@ Nanodive is free and stays free. Sponsors pay for the time it takes to build it.
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="https://vibecode.surf"><img src="docs/sponsors/vibecode.svg" width="72" alt="VibeCode.surf logo"><br><b>VibeCode.surf</b></a><br>
+      <a href="https://vibecode.surf"><img src="docs/sponsors/vibecode.svg" width="140" alt="VibeCode.surf logo"><br><b>VibeCode.surf</b></a><br>
       The AI code editor with a crew of agents that plan, write, run and test your code on your own computer.
     </td>
     <td align="center" width="50%">
-      <a href="https://vibevideo.surf"><img src="docs/sponsors/vibevideo.svg" width="72" alt="VibeVideo.surf logo"><br><b>VibeVideo.surf</b></a><br>
+      <a href="https://vibevideo.surf"><img src="docs/sponsors/vibevideo.svg" width="140" alt="VibeVideo.surf logo"><br><b>VibeVideo.surf</b></a><br>
       Create, edit and record videos with a text prompt: recorded, cut, captioned and voiced.
     </td>
   </tr>
@@ -233,7 +235,12 @@ Nanodive is free and stays free. Sponsors pay for the time it takes to build it.
 
 VibeCode.surf and VibeVideo.surf are made by the author of Nanodive.
 
-**[Become a sponsor on Open Collective](https://opencollective.com/nanodive)** and your logo and link go here and on [nanodive.app](https://nanodive.app). Every payment and every expense is public there.
+### Your logo here
+
+**Want your logo and link here, on [nanodive.app](https://nanodive.app), or at the very top of this page?**<br>
+Email **[hello@nanodive.app](mailto:hello@nanodive.app?subject=Sponsoring%20Nanodive)** and say which spot you'd like.
+
+Our [Open Collective](https://opencollective.com/nanodive) page is still being approved. Once it is open, every payment and every expense will be public there.
 
 ## Contributing
 
